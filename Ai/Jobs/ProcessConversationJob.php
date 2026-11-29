@@ -7,7 +7,7 @@ namespace Siro\Core\Ai\Jobs;
 use InvalidArgumentException;
 use Siro\Core\Ai\Budget\BudgetTracker;
 use Siro\Core\Ai\ConversationStore;
-use Siro\Core\Ai\SqliteConversationStore;
+use Siro\Core\Ai\HasConversationMemory;
 use Siro\Core\QueueInterface;
 
 /**
@@ -30,7 +30,7 @@ use Siro\Core\QueueInterface;
  */
 final class ProcessConversationJob implements QueueInterface
 {
-    private ?ConversationStore $store;
+    use HasConversationMemory;
 
     private ?BudgetTracker $budget;
 
@@ -41,7 +41,9 @@ final class ProcessConversationJob implements QueueInterface
         ?BudgetTracker $budget = null,
         ?string $budgetStorePath = null,
     ) {
-        $this->store = $store;
+        if ($store !== null) {
+            $this->setConversationStore($store);
+        }
         $this->budget = $budget;
         $this->budgetStorePath = $budgetStorePath;
     }
@@ -70,11 +72,7 @@ final class ProcessConversationJob implements QueueInterface
         $completionTokens = (int) ($usage['completion_tokens'] ?? 0);
         $totalTokens = (int) ($usage['total_tokens'] ?? ($promptTokens + $completionTokens));
 
-        $store = $this->store ?? new SqliteConversationStore();
-        $store->saveMessage([
-            'conversation_id' => $conversationId,
-            'role' => $role,
-            'content' => $content,
+        $this->addMessage($conversationId, $role, $content, [
             'prompt_tokens' => $promptTokens,
             'completion_tokens' => $completionTokens,
         ]);

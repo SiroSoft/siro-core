@@ -108,11 +108,13 @@ final class AiChatSessionTest extends TestCase
         if ($this->serverPid !== null) {
             return;
         }
+        $router = __DIR__ . '/../fixtures/sse-mock-server.php';
+        $log = sys_get_temp_dir() . '/g9-a2-server.log';
         $attempts = 0;
         while ($attempts < 3) {
             $attempts++;
             $cmd = 'php8.4 -S 127.0.0.1:' . self::PORT
-                . ' /tmp/g9-a2/sse-server.php > /tmp/g9-a2/server.log 2>&1 & echo $!';
+                . ' ' . escapeshellarg($router) . ' > ' . escapeshellarg($log) . ' 2>&1 & echo $!';
             $pid = (int) trim((string) shell_exec($cmd));
             $this->serverPid = $pid > 0 ? $pid : null;
             $deadline = microtime(true) + 5.0;

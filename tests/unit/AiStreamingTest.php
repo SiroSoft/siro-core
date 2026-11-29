@@ -141,12 +141,13 @@ final class AiStreamingTest extends TestCase
         if ($this->serverPid !== null) {
             return;
         }
-        $log = '/tmp/g9-a2/server.log';
+        $log = sys_get_temp_dir() . '/g9-a2-server.log';
+        $router = __DIR__ . '/../fixtures/sse-mock-server.php';
         $attempts = 0;
         while ($attempts < 3) {
             $attempts++;
             $pid = (int) trim((string) shell_exec(
-                'php8.4 -S 127.0.0.1:' . self::PORT . ' /tmp/g9-a2/sse-server.php > ' . $log . ' 2>&1 & echo $!'
+                'php8.4 -S 127.0.0.1:' . self::PORT . ' ' . escapeshellarg($router) . ' > ' . escapeshellarg($log) . ' 2>&1 & echo $!'
             ));
             $this->serverPid = $pid > 0 ? $pid : null;
             $deadline = microtime(true) + 5.0;
