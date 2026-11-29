@@ -1,0 +1,69 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Siro\Core\Ai;
+
+/**
+ * Contract for a large-language-model provider (G9 A1).
+ *
+ * Providers talk to their vendor over the framework's own Http client
+ * (ext-curl, zero extra dependencies). Keys are never logged; a provider
+ * only ever sends its key as an Authorization / vendor API-key header.
+ *
+ * Implementations must not perform real network I/O in unit tests: the
+ * constructor accepts an optional transport callable so tests can inject
+ * a fake (see AbstractProvider).
+ *
+ * @package Siro\Core\Ai
+ */
+interface LlmProvider
+{
+    /**
+     * Maximum tool-call rounds per agent session (port of the SiroERP
+     * assistant's cap). Enforced by the A3 agent loop, not by providers.
+     */
+    public const MAX_TOOL_ROUNDS = 5;
+
+    /**
+     * Short provider key, e.g. "openai", "anthropic", "gemini".
+     */
+    public function name(): string;
+
+    /**
+     * Run one chat turn.
+     *
+     * @param list<array{role: string, content: string}> $messages
+     * @param array<string, mixed> $options e.g. ['temperature' => 0.7, 'max_tokens' => 1024]
+     * @return array{content: string, model: string, finish_reason: string|null,
+     *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int}}
+     *
+     * @throws AiException on transport failure, provider error, or malformed response.
+     */
+    public function chat(array $messages, array $options = []): array;
+
+    /**
+     * Embed one or more texts.
+     *
+     * @param list<string> $texts
+     * @param array<string, mixed> $options
+     * @return array{embeddings: list<list<float>>, model: string,
+     *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int}}
+     *
+     * @throws AiException when the provider has no embeddings API or the call fails.
+     */
+    public function embeddings(array $texts, array $options = []): array;
+
+    /**
+     * Minimal liveness probe (provider models list, no tokens spent).
+     * Returns false instead of throwing; inspect lastError() for the reason.
+     */
+    public function testConnection(): bool;
+
+    /**
+     * Human-readable reason for the most recent failed call, or null
+     * when the last call succeeded / no call has been made. Never
+     * contains the API key.
+     */
+    public function lastError(): ?string;
+}

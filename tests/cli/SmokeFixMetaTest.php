@@ -201,14 +201,15 @@ final class SmokeFixMetaTest extends TestCase
     // ==================== Cross-checks after the fix ====================
 
     #[Test]
-    public function listRawAndJsonStillReport102Commands(): void
+    public function listRawAndJsonStillReport103Commands(): void
     {
-        // v1.5.0 command count at base 975b068 (100 + schedule:list + route:cache).
-        // The fix must not add or remove any command.
+        // v1.5.0 command count at base 975b068 (100 + schedule:list + route:cache),
+        // +1 for ai:test-connection (G9 A1). The fix must not add or remove any
+        // command beyond that.
         [$exitRaw, $outRaw] = $this->runConsole(['siro', 'list', '--raw']);
         $this->assertSame(0, $exitRaw);
         $rawCommands = array_values(array_filter(explode("\n", trim($outRaw)), fn(string $l) => $l !== ''));
-        $this->assertCount(102, $rawCommands, 'list --raw must still list 102 commands');
+        $this->assertCount(103, $rawCommands, 'list --raw must still list 103 commands');
 
         [$exitJson, $outJson] = $this->runConsole(['siro', 'list', '--json']);
         $this->assertSame(0, $exitJson);
@@ -218,7 +219,7 @@ final class SmokeFixMetaTest extends TestCase
         foreach ($decoded as $group) {
             $total += count($group['commands'] ?? []);
         }
-        $this->assertSame(102, $total, 'list --json must still list 102 commands');
+        $this->assertSame(103, $total, 'list --json must still list 103 commands');
         $jsonCommands = [];
         foreach ($decoded as $group) {
             foreach ($group['commands'] ?? [] as $item) {
@@ -227,7 +228,7 @@ final class SmokeFixMetaTest extends TestCase
         }
         sort($rawCommands);
         sort($jsonCommands);
-        $this->assertSame($rawCommands, $jsonCommands, 'list --raw and list --json must name the same 102 commands');
+        $this->assertSame($rawCommands, $jsonCommands, 'list --raw and list --json must name the same 103 commands');
     }
 
     // ==================== Pinned current behaviour (needs a decision) ====================

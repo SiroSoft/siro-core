@@ -95,7 +95,7 @@ final class CliTest extends TestCase
     public function testAllCommandsExist(): void
     {
         // Count must match actual registered commands in Console.php
-        $this->assertCount(102, $this->getRegistry());
+        $this->assertCount(103, $this->getRegistry());
     }
 
     #[DataProvider('commandRegistryProvider')]

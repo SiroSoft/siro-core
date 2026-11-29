@@ -106,6 +106,7 @@ use Siro\Core\Commands\DbExplainCommand;
 use Siro\Core\Commands\DbBenchmarkCommand;
 use Siro\Core\Commands\AuditVerifyCommand;
 use Siro\Core\Commands\AuditLogCommand;
+use Siro\Core\Commands\AiTestConnectionCommand;
 
 final class Console
 {
@@ -702,6 +703,11 @@ final class Console
                 'handler' => RateStatusCommand::class,
                 'desc' => 'Rate limit dashboard',
                 'usage' => 'php siro rate:status',
+            ],
+            'ai:test-connection' => [
+                'handler' => AiTestConnectionCommand::class,
+                'desc' => 'Test the configured LLM provider connection',
+                'usage' => 'php siro ai:test-connection [--provider=openai]',
             ],
             'replay' => [
                 'handler' => ReplayCommand::class,

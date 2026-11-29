@@ -1,0 +1,187 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Siro\Core\Ai;
+
+/**
+ * Native Gemini API provider (Google AI Studio / Generative Language API).
+ *
+ * Chat goes to :generateContent with the key as an x-goog-api-key header
+ * (never in the URL, so it never lands in logs or traces); the system
+ * prompt becomes systemInstruction and the assistant role is "model".
+ * Embeddings use :batchEmbedContents.
+ *
+ * @package Siro\Core\Ai
+ */
+final class GeminiProvider extends AbstractProvider
+{
+    public const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com';
+    public const API_VERSION = 'v1beta';
+
+    public function name(): string
+    {
+        return 'gemini';
+    }
+
+    /**
+     * @param list<array{role: string, content: string}> $messages
+     * @param array<string, mixed> $options
+     * @return array{content: string, model: string, finish_reason: string|null,
+     *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int}}
+     */
+    public function chat(array $messages, array $options = []): array
+    {
+        $this->requireMessages($messages);
+
+        $system = null;
+        $contents = [];
+        foreach ($messages as $message) {
+            if ($message['role'] === 'system') {
+                $system = $message['content'];
+                continue;
+            }
+            $role = $message['role'] === 'assistant' ? 'model' : 'user';
+            $contents[] = ['role' => $role, 'parts' => [['text' => $message['content']]]];
+        }
+        if ($contents === []) {
+            throw new AiException('gemini: at least one non-system message is required.');
+        }
+
+        $payload = ['contents' => $contents];
+        if ($system !== null) {
+            $payload['systemInstruction'] = ['parts' => [['text' => $system]]];
+        }
+        $generationConfig = [];
+        $temperature = $this->optionFloat($options, 'temperature', null);
+        if ($temperature !== null) {
+            $generationConfig['temperature'] = $temperature;
+        }
+        $maxTokens = $this->optionInt($options, 'max_tokens', null);
+        if ($maxTokens !== null) {
+            $generationConfig['maxOutputTokens'] = $maxTokens;
+        }
+        if ($generationConfig !== []) {
+            $payload['generationConfig'] = $generationConfig;
+        }
+
+        $url = $this->baseUrl . '/' . self::API_VERSION . '/models/' . $this->model . ':generateContent';
+        $response = $this->request('POST', $url, $payload, $this->headers());
+        $data = $this->requireOk($response, 'chat');
+
+        $candidates = $data['candidates'] ?? null;
+        if (!is_array($candidates) || $candidates === []) {
+            throw new AiException('gemini: chat response has no candidates.');
+        }
+        $first = $candidates[0];
+        if (!is_array($first)) {
+            throw new AiException('gemini: chat response candidate is malformed.');
+        }
+        $content = $first['content'] ?? null;
+        $parts = is_array($content) ? ($content['parts'] ?? null) : null;
+        if (!is_array($parts) || $parts === []) {
+            throw new AiException('gemini: chat response has no content parts.');
+        }
+        $text = '';
+        foreach ($parts as $part) {
+            if (is_array($part) && isset($part['text']) && is_string($part['text'])) {
+                $text .= $part['text'];
+            }
+        }
+        if ($text === '') {
+            throw new AiException('gemini: chat response has no text content.');
+        }
+
+        $usage = $data['usageMetadata'] ?? [];
+        if (is_array($usage)) {
+            $usage['prompt_tokens'] = $usage['promptTokenCount'] ?? 0;
+            $usage['completion_tokens'] = $usage['candidatesTokenCount'] ?? 0;
+            $usage['total_tokens'] = $usage['totalTokenCount'] ?? 0;
+        }
+        $finishReason = isset($first['finishReason']) && is_string($first['finishReason'])
+            ? $first['finishReason']
+            : null;
+
+        return [
+            'content' => $text,
+            'model' => $this->model,
+            'finish_reason' => $finishReason,
+            'usage' => $this->normalizeUsage(is_array($usage) ? $usage : []),
+        ];
+    }
+
+    /**
+     * @param list<string> $texts
+     * @param array<string, mixed> $options
+     * @return array{embeddings: list<list<float>>, model: string,
+     *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int}}
+     */
+    public function embeddings(array $texts, array $options = []): array
+    {
+        if ($texts === []) {
+            throw new AiException('gemini: at least one text is required for embeddings.');
+        }
+
+        $requests = [];
+        foreach ($texts as $text) {
+            $requests[] = [
+                'model' => 'models/' . $this->model,
+                'content' => ['parts' => [['text' => $text]]],
+            ];
+        }
+
+        $url = $this->baseUrl . '/' . self::API_VERSION . '/models/' . $this->model . ':batchEmbedContents';
+        $response = $this->request('POST', $url, ['requests' => $requests], $this->headers());
+        $data = $this->requireOk($response, 'embeddings');
+
+        $rows = $data['embeddings'] ?? null;
+        if (!is_array($rows) || $rows === []) {
+            throw new AiException('gemini: embeddings response has no embeddings.');
+        }
+
+        $vectors = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || !isset($row['values']) || !is_array($row['values'])) {
+                throw new AiException('gemini: embeddings response row is malformed.');
+            }
+            /** @var list<float> $vector */
+            $vector = array_map(
+                static fn (mixed $value): float => is_numeric($value) ? (float) $value : 0.0,
+                $row['values']
+            );
+            $vectors[] = $vector;
+        }
+
+        return [
+            'embeddings' => $vectors,
+            'model' => $this->model,
+            'usage' => ['prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0],
+        ];
+    }
+
+    public function testConnection(): bool
+    {
+        try {
+            $response = $this->request(
+                'GET',
+                $this->baseUrl . '/' . self::API_VERSION . '/models',
+                [],
+                $this->headers()
+            );
+            $data = $this->requireOk($response, 'test-connection');
+            return isset($data['models']) && is_array($data['models']);
+        } catch (AiException $e) {
+            $this->error = $e->getMessage();
+            return false;
+        } catch (\RuntimeException $e) {
+            $this->error = $e->getMessage();
+            return false;
+        }
+    }
+
+    /** @return array<string, string> */
+    private function headers(): array
+    {
+        return ['x-goog-api-key' => $this->apiKey];
+    }
+}
