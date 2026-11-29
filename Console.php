@@ -54,6 +54,8 @@ use Siro\Core\Commands\TraceListCommand;
 use Siro\Core\Commands\UpCommand;
 use Siro\Core\Commands\ApiTestCommand;
 use Siro\Core\Commands\MakeCrudCommand;
+use Siro\Core\Commands\MakeAgentCommand;
+use Siro\Core\Commands\MakeToolCommand;
 use Siro\Core\Commands\MakeTestCommand;
 use Siro\Core\Commands\RateStatusCommand;
 use Siro\Core\Commands\TestRegressionCommand;
@@ -272,6 +274,16 @@ final class Console
                 'handler' => MakeCrudCommand::class,
                 'desc' => 'Full CRUD scaffolding (--simple, --seed, --force)',
                 'usage' => 'php siro make:crud <name> [--simple] [--seed] [--force]',
+            ],
+            'make:agent' => [
+                'handler' => MakeAgentCommand::class,
+                'desc' => 'Generate an AI agent class (G9 A3)',
+                'usage' => 'php siro make:agent <name> [--force]',
+            ],
+            'make:tool' => [
+                'handler' => MakeToolCommand::class,
+                'desc' => 'Generate an AI tool class (G9 A3)',
+                'usage' => 'php siro make:tool <name> [--mutating] [--force]',
             ],
             'make:test' => [
                 'handler' => MakeTestCommand::class,
