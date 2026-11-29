@@ -28,7 +28,8 @@ final class AnthropicProvider extends AbstractProvider
      * @param list<array{role: string, content: string}> $messages
      * @param array<string, mixed> $options
      * @return array{content: string, model: string, finish_reason: string|null,
-     *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int}}
+     *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int},
+     *     tool_calls?: list<array{id: string, name: string, arguments: array<string, mixed>}>}
      */
     public function chat(array $messages, array $options = []): array
     {
@@ -59,6 +60,10 @@ final class AnthropicProvider extends AbstractProvider
         if ($temperature !== null) {
             $payload['temperature'] = $temperature;
         }
+        $tools = $options['tools'] ?? null;
+        if (is_array($tools) && $tools !== []) {
+            $payload['tools'] = $this->translateTools($tools);
+        }
 
         $response = $this->request('POST', $this->baseUrl . '/v1/messages', $payload, $this->headers());
         $data = $this->requireOk($response, 'chat');
@@ -68,15 +73,19 @@ final class AnthropicProvider extends AbstractProvider
             throw new AiException('anthropic: chat response has no content blocks.');
         }
         $text = '';
+        $toolCalls = [];
         foreach ($blocks as $block) {
-            if (
-                is_array($block) && ($block['type'] ?? '') === 'text'
-                && isset($block['text']) && is_string($block['text'])
-            ) {
+            if (!is_array($block)) {
+                continue;
+            }
+            if (($block['type'] ?? '') === 'text' && isset($block['text']) && is_string($block['text'])) {
                 $text .= $block['text'];
+            } elseif (($block['type'] ?? '') === 'tool_use') {
+                $toolCalls[] = $this->parseToolUseBlock($block);
             }
         }
-        if ($text === '') {
+        // A response may carry only tool_use blocks and no text.
+        if ($text === '' && $toolCalls === []) {
             throw new AiException('anthropic: chat response has no text content.');
         }
 
@@ -89,11 +98,78 @@ final class AnthropicProvider extends AbstractProvider
         $model = isset($data['model']) && is_string($data['model']) ? $data['model'] : $this->model;
         $stopReason = isset($data['stop_reason']) && is_string($data['stop_reason']) ? $data['stop_reason'] : null;
 
-        return [
+        $result = [
             'content' => $text,
             'model' => $model,
             'finish_reason' => $stopReason,
             'usage' => $this->normalizeUsage(is_array($usage) ? $usage : []),
+        ];
+        if ($toolCalls !== []) {
+            $result['tool_calls'] = $toolCalls;
+        }
+        return $result;
+    }
+
+    /**
+     * Translate OpenAI function-tool shapes to Anthropic tools:
+     * `{name, description, input_schema: <parameters>}` per tool.
+     * Entries already in Anthropic shape (`{name, ...}`) pass through.
+     *
+     * @param array<mixed, mixed> $tools
+     * @return list<array<string, mixed>>
+     */
+    private function translateTools(array $tools): array
+    {
+        $translated = [];
+        foreach ($tools as $tool) {
+            if (!is_array($tool)) {
+                continue;
+            }
+            $function = $tool['function'] ?? null;
+            if (is_array($function)) {
+                $parameters = $function['parameters'] ?? ['type' => 'object', 'properties' => []];
+                $translated[] = [
+                    'name' => $function['name'] ?? '',
+                    'description' => $function['description'] ?? '',
+                    'input_schema' => is_array($parameters) ? $parameters : ['type' => 'object'],
+                ];
+                continue;
+            }
+            if (isset($tool['name']) && is_string($tool['name'])) {
+                $translated[] = [
+                    'name' => $tool['name'],
+                    'description' => $tool['description'] ?? '',
+                    'input_schema' => isset($tool['input_schema']) && is_array($tool['input_schema'])
+                        ? $tool['input_schema']
+                        : ['type' => 'object'],
+                ];
+            }
+        }
+        return $translated;
+    }
+
+    /**
+     * Map one Anthropic `tool_use` content block to the normalized shape.
+     *
+     * @param array<mixed, mixed> $block
+     * @return array{id: string, name: string, arguments: array<string, mixed>}
+     */
+    private function parseToolUseBlock(array $block): array
+    {
+        $name = $block['name'] ?? null;
+        if (!is_string($name) || $name === '') {
+            throw new AiException('anthropic: chat response tool_use block has no name.');
+        }
+        $input = $block['input'] ?? [];
+        if (!is_array($input)) {
+            throw new AiException("anthropic: tool_use input for tool '{$name}' must be an object.");
+        }
+        $id = $block['id'] ?? null;
+        /** @var array<string, mixed> $input */
+        return [
+            'id' => is_string($id) ? $id : '',
+            'name' => $name,
+            'arguments' => $input,
         ];
     }
 

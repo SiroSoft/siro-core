@@ -78,6 +78,11 @@ class Agent
     /**
      * Run the agent loop over the given conversation.
      *
+     * The provider result is the LlmProvider::chat() shape, including the
+     * optional `tool_calls` key in the normalized form
+     * `list<array{id: string, name: string, arguments: array<string, mixed>}>`
+     * (CONTRACT.md amendment); parseToolCalls() consumes exactly that shape.
+     *
      * @param list<array<string, mixed>> $messages
      * @return array{content: string, messages: list<array<string, mixed>>,
      *   usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int},
@@ -189,13 +194,19 @@ class Agent
     }
 
     /**
-     * Parse OpenAI-style tool_calls out of a provider chat response.
+     * Parse tool_calls out of a provider chat response.
+     *
+     * Consumes the normalized shape from the CONTRACT.md amendment:
+     * `list<array{id: string, name: string, arguments: array<string, mixed>}>`.
+     * The legacy OpenAI wire shape (`{function: {name, arguments}}` with
+     * arguments as a JSON string) is also accepted, so providers that
+     * still return it verbatim keep working.
      *
      * @param array<string, mixed> $data
      * @return list<array{id: string|null, name: string, arguments: array<string, mixed>}>
      *
      * @throws AiException on malformed tool_calls (not a list, missing
-     *   function/name, non-JSON arguments, or an unknown tool name).
+     *   name, non-object arguments, or an unknown tool name).
      */
     private function parseToolCalls(array $data): array
     {
@@ -212,19 +223,25 @@ class Agent
             if (!is_array($entry)) {
                 throw new AiException('Malformed tool_call in provider response: expected an object.');
             }
-            $function = $entry['function'] ?? null;
-            if (!is_array($function)) {
-                throw new AiException('Malformed tool_call in provider response: missing "function".');
-            }
-            $name = $function['name'] ?? null;
+            // Normalized shape: {id, name, arguments: array}.
+            $name = $entry['name'] ?? null;
+            $arguments = $entry['arguments'] ?? null;
             if (!is_string($name) || $name === '') {
-                throw new AiException('Malformed tool_call in provider response: missing tool name.');
+                // Legacy OpenAI wire shape: {function: {name, arguments}}.
+                $function = $entry['function'] ?? null;
+                if (!is_array($function)) {
+                    throw new AiException('Malformed tool_call in provider response: missing tool name.');
+                }
+                $name = $function['name'] ?? null;
+                if (!is_string($name) || $name === '') {
+                    throw new AiException('Malformed tool_call in provider response: missing tool name.');
+                }
+                $arguments = $function['arguments'] ?? [];
             }
             if (!$this->registry->has($name)) {
                 throw new AiException("Unknown tool '{$name}' requested by the provider.");
             }
 
-            $arguments = $function['arguments'] ?? [];
             if (is_string($arguments)) {
                 $decoded = json_decode($arguments, true);
                 if (!is_array($decoded) || (array_is_list($decoded) && $decoded !== [])) {

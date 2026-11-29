@@ -28,7 +28,8 @@ final class GeminiProvider extends AbstractProvider
      * @param list<array{role: string, content: string}> $messages
      * @param array<string, mixed> $options
      * @return array{content: string, model: string, finish_reason: string|null,
-     *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int}}
+     *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int},
+     *     tool_calls?: list<array{id: string, name: string, arguments: array<string, mixed>}>}
      */
     public function chat(array $messages, array $options = []): array
     {
@@ -64,6 +65,10 @@ final class GeminiProvider extends AbstractProvider
         if ($generationConfig !== []) {
             $payload['generationConfig'] = $generationConfig;
         }
+        $tools = $options['tools'] ?? null;
+        if (is_array($tools) && $tools !== []) {
+            $payload['tools'] = [['functionDeclarations' => $this->translateTools($tools)]];
+        }
 
         $url = $this->baseUrl . '/' . self::API_VERSION . '/models/' . $this->model . ':generateContent';
         $response = $this->request('POST', $url, $payload, $this->headers());
@@ -83,12 +88,19 @@ final class GeminiProvider extends AbstractProvider
             throw new AiException('gemini: chat response has no content parts.');
         }
         $text = '';
+        $toolCalls = [];
         foreach ($parts as $part) {
-            if (is_array($part) && isset($part['text']) && is_string($part['text'])) {
+            if (!is_array($part)) {
+                continue;
+            }
+            if (isset($part['text']) && is_string($part['text'])) {
                 $text .= $part['text'];
+            } elseif (isset($part['functionCall']) && is_array($part['functionCall'])) {
+                $toolCalls[] = $this->parseFunctionCallPart($part['functionCall']);
             }
         }
-        if ($text === '') {
+        // A response may carry only functionCall parts and no text.
+        if ($text === '' && $toolCalls === []) {
             throw new AiException('gemini: chat response has no text content.');
         }
 
@@ -102,12 +114,75 @@ final class GeminiProvider extends AbstractProvider
             ? $first['finishReason']
             : null;
 
-        return [
+        $result = [
             'content' => $text,
             'model' => $this->model,
             'finish_reason' => $finishReason,
             'usage' => $this->normalizeUsage(is_array($usage) ? $usage : []),
         ];
+        if ($toolCalls !== []) {
+            $result['tool_calls'] = $toolCalls;
+        }
+        return $result;
+    }
+
+    /**
+     * Translate OpenAI function-tool shapes to Gemini function declarations:
+     * `{name, description, parameters}` per tool. Entries already in
+     * Gemini shape (`{name, ...}`) pass through.
+     *
+     * @param array<mixed, mixed> $tools
+     * @return list<array<string, mixed>>
+     */
+    private function translateTools(array $tools): array
+    {
+        $declarations = [];
+        foreach ($tools as $tool) {
+            if (!is_array($tool)) {
+                continue;
+            }
+            $function = $tool['function'] ?? null;
+            if (is_array($function)) {
+                $parameters = $function['parameters'] ?? ['type' => 'object', 'properties' => []];
+                $declarations[] = [
+                    'name' => $function['name'] ?? '',
+                    'description' => $function['description'] ?? '',
+                    'parameters' => is_array($parameters) ? $parameters : ['type' => 'object'],
+                ];
+                continue;
+            }
+            if (isset($tool['name']) && is_string($tool['name'])) {
+                $declarations[] = [
+                    'name' => $tool['name'],
+                    'description' => $tool['description'] ?? '',
+                    'parameters' => isset($tool['parameters']) && is_array($tool['parameters'])
+                        ? $tool['parameters']
+                        : ['type' => 'object'],
+                ];
+            }
+        }
+        return $declarations;
+    }
+
+    /**
+     * Map one Gemini `functionCall` part to the normalized shape.
+     * Gemini carries no per-call id, so `id` is the tool name.
+     *
+     * @param array<mixed, mixed> $call
+     * @return array{id: string, name: string, arguments: array<string, mixed>}
+     */
+    private function parseFunctionCallPart(array $call): array
+    {
+        $name = $call['name'] ?? null;
+        if (!is_string($name) || $name === '') {
+            throw new AiException('gemini: chat response functionCall part has no name.');
+        }
+        $args = $call['args'] ?? [];
+        if (!is_array($args)) {
+            throw new AiException("gemini: functionCall args for tool '{$name}' must be an object.");
+        }
+        /** @var array<string, mixed> $args */
+        return ['id' => $name, 'name' => $name, 'arguments' => $args];
     }
 
     /**

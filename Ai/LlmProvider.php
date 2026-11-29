@@ -35,8 +35,14 @@ interface LlmProvider
      *
      * @param list<array{role: string, content: string}> $messages
      * @param array<string, mixed> $options e.g. ['temperature' => 0.7, 'max_tokens' => 1024]
+     *   plus optional 'tools' (list of OpenAI function-tool shapes, as produced by
+     *   Tool::schema()) — sent to the provider in native wire form.
      * @return array{content: string, model: string, finish_reason: string|null,
-     *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int}}
+     *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int},
+     *     tool_calls?: list<array{id: string, name: string, arguments: array<string, mixed>}>}
+     *   When tool_calls is present, content may be '' (no text was returned).
+     *   Tool-call arguments are JSON-decoded by the provider; malformed JSON
+     *   arguments throw AiException.
      *
      * @throws AiException on transport failure, provider error, or malformed response.
      */
