@@ -95,7 +95,7 @@ final class CliTest extends TestCase
     public function testAllCommandsExist(): void
     {
         // Count must match actual registered commands in Console.php
-        $this->assertCount(102, $this->getRegistry());
+        $this->assertCount(105, $this->getRegistry());
     }
 
     #[DataProvider('commandRegistryProvider')]
@@ -108,7 +108,7 @@ final class CliTest extends TestCase
     {
         $names = array_keys($this->getRegistry());
         $make = array_filter($names, fn(string $n): bool => str_starts_with($n, 'make:'));
-        $this->assertCount(29, $make);
+        $this->assertCount(31, $make);
     }
 
     public function testDbCommandsCount(): void

@@ -54,6 +54,8 @@ use Siro\Core\Commands\TraceListCommand;
 use Siro\Core\Commands\UpCommand;
 use Siro\Core\Commands\ApiTestCommand;
 use Siro\Core\Commands\MakeCrudCommand;
+use Siro\Core\Commands\MakeAgentCommand;
+use Siro\Core\Commands\MakeToolCommand;
 use Siro\Core\Commands\MakeTestCommand;
 use Siro\Core\Commands\RateStatusCommand;
 use Siro\Core\Commands\TestRegressionCommand;
@@ -106,6 +108,7 @@ use Siro\Core\Commands\DbExplainCommand;
 use Siro\Core\Commands\DbBenchmarkCommand;
 use Siro\Core\Commands\AuditVerifyCommand;
 use Siro\Core\Commands\AuditLogCommand;
+use Siro\Core\Commands\AiTestConnectionCommand;
 
 final class Console
 {
@@ -272,6 +275,16 @@ final class Console
                 'handler' => MakeCrudCommand::class,
                 'desc' => 'Full CRUD scaffolding (--simple, --seed, --force)',
                 'usage' => 'php siro make:crud <name> [--simple] [--seed] [--force]',
+            ],
+            'make:agent' => [
+                'handler' => MakeAgentCommand::class,
+                'desc' => 'Generate an AI agent class (G9 A3)',
+                'usage' => 'php siro make:agent <name> [--force]',
+            ],
+            'make:tool' => [
+                'handler' => MakeToolCommand::class,
+                'desc' => 'Generate an AI tool class (G9 A3)',
+                'usage' => 'php siro make:tool <name> [--mutating] [--force]',
             ],
             'make:test' => [
                 'handler' => MakeTestCommand::class,
@@ -702,6 +715,11 @@ final class Console
                 'handler' => RateStatusCommand::class,
                 'desc' => 'Rate limit dashboard',
                 'usage' => 'php siro rate:status',
+            ],
+            'ai:test-connection' => [
+                'handler' => AiTestConnectionCommand::class,
+                'desc' => 'Test the configured LLM provider connection',
+                'usage' => 'php siro ai:test-connection [--provider=openai]',
             ],
             'replay' => [
                 'handler' => ReplayCommand::class,

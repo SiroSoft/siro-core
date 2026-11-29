@@ -287,8 +287,8 @@ final class CommandSmokeAllTest extends TestCase
         $m->setAccessible(true);
         $registry = $m->invoke($console);
 
-        // Must have exactly 102 registered commands
-        $this->assertCount(102, $registry, 'Console must register exactly 102 commands');
+        // Must have exactly 105 registered commands
+        $this->assertCount(105, $registry, 'Console must register exactly 105 commands');
 
         // All keys must be strings
         foreach ($registry as $name => $config) {
