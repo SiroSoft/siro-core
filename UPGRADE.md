@@ -11,6 +11,20 @@ against v0.41.x continues to work unchanged.
 
 ---
 
+## v1.5.3 → v1.6.0 (2026-11-29)
+
+**There are no breaking changes from v1.5.3 to v1.6.0.** This is a
+feature release: the new `Ai/` runtime (G9) — provider abstraction with
+OpenAI-compatible/Anthropic/Gemini providers, chat + SSE streaming +
+structured output, agent + tool registry with a mandatory approval gate,
+MCP client, embeddings + similarity search, conversation memory + daily
+token budget — plus 3 new CLI commands (`ai:test-connection`,
+`make:agent`, `make:tool`; 102 → 105). No API changes to existing code;
+no migration needed unless you use the new AI features (a sample
+migration is included for conversation memory).
+
+---
+
 ## v1.5.2 → v1.5.3 (2026-11-28)
 
 **There are no breaking changes from v1.5.2 to v1.5.3.** This is a
