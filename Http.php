@@ -234,6 +234,124 @@ final class Http
     }
 
     /**
+     * Stream a response, invoking $onChunk per received chunk.
+     *
+     * Returns an HttpResponse with the full concatenated body (status +
+     * body), exactly like the other verbs. SSRF protection applies
+     * exactly as for get()/post() and the configured timeout is respected.
+     *
+     * @param array<string, string> $headers
+     * @param callable(string $chunk): void|null $onChunk
+     */
+    public static function stream(
+        string $method,
+        string $url,
+        mixed $data = null,
+        array $headers = [],
+        ?callable $onChunk = null
+    ): HttpResponse {
+        if (!function_exists('curl_init')) {
+            throw new RuntimeException('curl extension is required for HTTP client.');
+        }
+
+        $url = self::validateUrl($url);
+        $startTime = microtime(true);
+
+        $body = '';
+        $rawHeaders = '';
+
+        $ch = curl_init();
+        /** @var array<int, mixed> $curlOpts */
+        $curlOpts = [
+            CURLOPT_URL => $url,
+            CURLOPT_TIMEOUT => self::$timeout,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_MAXREDIRS => 5,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+        ];
+        if (!self::$verifySsl) {
+            $curlOpts[CURLOPT_SSL_VERIFYPEER] = false;
+            $curlOpts[CURLOPT_SSL_VERIFYHOST] = 0;
+        }
+        curl_setopt_array($ch, $curlOpts);
+
+        $allHeaders = array_merge(self::$defaultHeaders, $headers);
+
+        if ($method !== 'GET' && $method !== '') {
+            curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
+        }
+
+        if ($data !== null) {
+            $data = self::encodeBody($data, $allHeaders);
+            if (is_string($data) && $data !== '') {
+                curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
+            }
+        }
+
+        if ($allHeaders !== []) {
+            $formatted = [];
+            foreach ($allHeaders as $k => $v) {
+                $formatted[] = "{$k}: {$v}";
+            }
+            curl_setopt($ch, CURLOPT_HTTPHEADER, $formatted);
+        }
+
+        $writeFn = static function (mixed $handle, string $chunk) use ($onChunk, &$body): int {
+            $body .= $chunk;
+            if ($onChunk !== null) {
+                $onChunk($chunk);
+            }
+            return strlen($chunk);
+        };
+        curl_setopt($ch, CURLOPT_WRITEFUNCTION, $writeFn);
+        $headerFn = static function (mixed $handle, string $header) use (&$rawHeaders): int {
+            $rawHeaders .= $header;
+            return strlen($header);
+        };
+        curl_setopt($ch, CURLOPT_HEADERFUNCTION, $headerFn);
+
+        $success = curl_exec($ch);
+        $error = curl_error($ch);
+        /** @var array{http_code: int} $info */
+        $info = curl_getinfo($ch);
+        curl_close($ch);
+
+        $durationMs = (microtime(true) - $startTime) * 1000;
+        $capturedStatus = $info['http_code'];
+
+        if ($success === false) {
+            if (self::$captureEnabled) {
+                self::$capturedCalls[] = [
+                    'method' => $method,
+                    'url' => self::sanitizeUrl($url),
+                    'status' => $capturedStatus,
+                    'duration_ms' => round($durationMs, 2),
+                    'error' => $error,
+                ];
+            }
+            throw new RuntimeException("HTTP request failed: {$error}");
+        }
+
+        if (self::$captureEnabled) {
+            self::$capturedCalls[] = [
+                'method' => $method,
+                'url' => self::sanitizeUrl($url),
+                'status' => $capturedStatus,
+                'duration_ms' => round($durationMs, 2),
+                'error' => '',
+            ];
+        }
+
+        return new HttpResponse(
+            $info['http_code'],
+            $body,
+            $rawHeaders,
+        );
+    }
+
+    /**
      * Enable/disable outbound HTTP call capture for tracing.
      */
     public static function setCaptureEnabled(bool $enabled): void
