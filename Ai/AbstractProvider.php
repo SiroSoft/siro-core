@@ -1,0 +1,194 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Siro\Core\Ai;
+
+use Siro\Core\Http;
+use Siro\Core\HttpResponse;
+
+/**
+ * Shared HTTP plumbing for LLM providers.
+ *
+ * The default transport goes through Http (SSRF protection stays on —
+ * providers never disable it). Tests inject a fake transport instead:
+ *
+ *   fn(string $method, string $url, array $payload, array $headers): HttpResponse
+ *
+ * so no test ever touches the network or a real API key.
+ *
+ * @package Siro\Core\Ai
+ */
+abstract class AbstractProvider implements LlmProvider
+{
+    /** @var (callable(string, string, array<string, mixed>, array<string, string>): HttpResponse)|null */
+    protected mixed $transport;
+
+    protected ?string $error = null;
+
+    /**
+     * @param (callable(string, string, array<string, mixed>, array<string, string>): HttpResponse)|null $transport
+     */
+    public function __construct(
+        protected string $baseUrl,
+        protected string $apiKey,
+        protected string $model,
+        protected int $timeout = 30,
+        ?callable $transport = null,
+    ) {
+        $this->baseUrl = rtrim($baseUrl, '/');
+        $this->transport = $transport;
+    }
+
+    public function lastError(): ?string
+    {
+        return $this->error;
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @param array<string, string> $headers
+     */
+    protected function request(string $method, string $url, array $payload, array $headers): HttpResponse
+    {
+        if ($this->apiKey === '') {
+            throw new AiException($this->name() . ': API key is not configured.');
+        }
+
+        if ($this->transport !== null) {
+            // The callable's contract returns HttpResponse; the declared
+            // return type enforces it (a bad transport fails loudly here).
+            return ($this->transport)($method, $url, $payload, $headers);
+        }
+
+        // Per-provider timeout via the shared Http client (global default;
+        // restored by the caller is unnecessary — the configured AI
+        // timeout is the app's outbound default for these calls).
+        Http::timeout($this->timeout);
+
+        if ($method === 'GET') {
+            return Http::get($url, [], $headers);
+        }
+
+        $headers['Content-Type'] = 'application/json';
+        return Http::post($url, $payload, $headers);
+    }
+
+    /**
+     * Throw on non-2xx, otherwise return the decoded JSON body.
+     *
+     * @return array<string, mixed>
+     */
+    protected function requireOk(HttpResponse $response, string $action): array
+    {
+        $data = $this->decodeJson($response, $action);
+
+        if ($response->status() >= 400) {
+            $message = $this->extractErrorMessage($data, $response);
+            $this->error = $message;
+            throw new AiException(
+                $this->name() . ' ' . $action . ' failed (HTTP ' . $response->status() . '): ' . $message
+            );
+        }
+
+        $this->error = null;
+        return $data;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function decodeJson(HttpResponse $response, string $action): array
+    {
+        $body = trim($response->body());
+        if ($body === '') {
+            throw new AiException($this->name() . ' ' . $action . ' failed: empty response body.');
+        }
+
+        $data = json_decode($body, true);
+        if (!is_array($data)) {
+            throw new AiException($this->name() . ' ' . $action . ' failed: response is not valid JSON.');
+        }
+
+        /** @var array<string, mixed> $data */
+        return $data;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    protected function extractErrorMessage(array $data, HttpResponse $response): string
+    {
+        $error = $data['error'] ?? null;
+        if (is_array($error) && isset($error['message']) && is_string($error['message'])) {
+            return $error['message'];
+        }
+        if (is_string($error) && $error !== '') {
+            return $error;
+        }
+        if (isset($data['message']) && is_string($data['message']) && $data['message'] !== '') {
+            return $data['message'];
+        }
+
+        $body = trim($response->body());
+        return $body !== '' ? substr($body, 0, 200) : 'unknown provider error';
+    }
+
+    /**
+     * @param array<mixed> $usage
+     * @return array{prompt_tokens: int, completion_tokens: int, total_tokens: int}
+     */
+    protected function normalizeUsage(array $usage): array
+    {
+        $prompt = self::toInt($usage['prompt_tokens'] ?? $usage['input_tokens'] ?? 0);
+        $completion = self::toInt($usage['completion_tokens'] ?? $usage['output_tokens'] ?? 0);
+        $total = self::toInt($usage['total_tokens'] ?? ($prompt + $completion));
+        return ['prompt_tokens' => $prompt, 'completion_tokens' => $completion, 'total_tokens' => $total];
+    }
+
+    /** Non-numeric usage values (bad provider payloads) count as 0. */
+    private static function toInt(mixed $value): int
+    {
+        return is_numeric($value) ? (int) $value : 0;
+    }
+
+    /**
+     * Runtime validation for caller-supplied messages (the declared shape
+     * is trusted by callers, but a malformed array must fail here with a
+     * clear AiException, not inside a provider payload build).
+     *
+     * @param list<array<string, mixed>> $messages
+     */
+    protected function requireMessages(array $messages): void
+    {
+        if ($messages === []) {
+            throw new AiException($this->name() . ': at least one message is required.');
+        }
+        foreach ($messages as $message) {
+            if (
+                !isset($message['role'], $message['content'])
+                || !is_string($message['role']) || !is_string($message['content'])
+            ) {
+                throw new AiException($this->name() . ': each message needs a string role and content.');
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    protected function optionInt(array $options, string $key, ?int $default): ?int
+    {
+        $value = $options[$key] ?? $default;
+        return is_numeric($value) ? (int) $value : $default;
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    protected function optionFloat(array $options, string $key, ?float $default): ?float
+    {
+        $value = $options[$key] ?? $default;
+        return is_numeric($value) ? (float) $value : $default;
+    }
+}
