@@ -47,6 +47,12 @@ final class ChatSession
     /**
      * Stream one user message as SSE, invoking $onToken per text delta.
      *
+     * The SSE path returns the model that was actually used: `$options['model']`
+     * when given, otherwise the `model` in the caller-supplied
+     * `$options['payload']` (the stream itself carries no model field), or
+     * `''` when neither is given. Usage stays zeroed: SSE text deltas
+     * carry no usage metadata, so no token counts can be reported.
+     *
      * @param callable(string $token): void $onToken
      * @param array<string, mixed> $options e.g. ['stream_url' => ..., 'payload' => [...],
      *               'headers' => [...], 'model' => ...]
@@ -105,9 +111,19 @@ final class ChatSession
 
         $this->messages[] = ['role' => 'assistant', 'content' => $content];
 
+        // The provider exposes no model accessor, so the streamed model is
+        // the one the caller asked for: $options['model'] first, then the
+        // model in the caller-supplied stream payload, else ''.
+        $model = '';
+        if (is_string($options['model'] ?? null) && $options['model'] !== '') {
+            $model = $options['model'];
+        } elseif (is_array($payload) && is_string($payload['model'] ?? null) && $payload['model'] !== '') {
+            $model = $payload['model'];
+        }
+
         return [
             'content' => $content,
-            'model' => is_string($options['model'] ?? null) ? (string) $options['model'] : '',
+            'model' => $model,
             'finish_reason' => 'stop',
             'usage' => ['prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0],
         ];

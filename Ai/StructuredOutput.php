@@ -108,7 +108,12 @@ final class StructuredOutput
 
         if ($type === 'object' || ($type === null && isset($schema['properties']))) {
             if (!is_array($value)) {
-                return;
+                // A schema with `properties` describes an object: a
+                // non-array value must fail, never silently pass.
+                throw new AiException(
+                    "Structured output validation failed at '{$path}': expected object, got "
+                    . self::describeValue($value) . '.'
+                );
             }
             $required = $schema['required'] ?? [];
             if (is_array($required)) {

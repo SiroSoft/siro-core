@@ -282,6 +282,18 @@ final class AiMcpClientTest extends TestCase
         $client->listTools();
     }
 
+    public function testNonJsonErrorBodyStillReportsHttpStatus(): void
+    {
+        $calls = [];
+        $response = new HttpResponse(500, '<html>Server Error</html>', "HTTP/1.1 500 Internal Server Error\r\n\r\n");
+        $client = new McpClient('http://mcp.example.com', [], 30, $this->fakeTransport($calls, $response));
+
+        $this->expectException(AiException::class);
+        $this->expectExceptionMessageMatches('/HTTP 500/');
+        $this->expectExceptionMessageMatches('/not valid JSON/');
+        $client->listTools();
+    }
+
     public function testMissingResultThrowsAiException(): void
     {
         $calls = [];

@@ -113,4 +113,16 @@ final class AiStructuredOutputTest extends TestCase
         $this->expectExceptionMessageMatches('/unsupported type/');
         StructuredOutput::validate(['x' => 1], ['type' => 'object', 'properties' => ['x' => ['type' => 'date']]]);
     }
+
+    public function testPropertiesWithoutTypeRejectsNonArrayValue(): void
+    {
+        // A schema with `properties` but no `type` must still require an
+        // object value — it used to silently pass a non-array through.
+        $this->expectException(AiException::class);
+        $this->expectExceptionMessageMatches('/expected object/');
+        StructuredOutput::validate(
+            ['x' => 'not an object'],
+            ['properties' => ['x' => ['properties' => ['y' => ['type' => 'string']]]]]
+        );
+    }
 }

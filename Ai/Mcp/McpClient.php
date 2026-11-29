@@ -44,6 +44,13 @@ final class McpClient
 
     public const CLIENT_VERSION = '1.6.0';
 
+    /**
+     * Http's own default timeout (seconds). Http::timeout() is a
+     * setter-only global with no getter, so callers that temporarily
+     * change it can only restore this framework default afterwards.
+     */
+    private const HTTP_DEFAULT_TIMEOUT = 30;
+
     private int $nextId = 1;
 
     /** @var array<string, string> */
@@ -235,8 +242,20 @@ final class McpClient
             return ($this->transport)('POST', $this->baseUrl, $payload, $headers);
         }
 
-        Http::timeout($this->timeout);
-        return Http::post($this->baseUrl, $payload, $headers);
+        // Http::timeout() sets a process-global default: only touch it
+        // when this client's timeout differs from Http's own default,
+        // and restore that default afterwards (try/finally).
+        $restoreTimeout = $this->timeout !== self::HTTP_DEFAULT_TIMEOUT;
+        if ($restoreTimeout) {
+            Http::timeout($this->timeout);
+        }
+        try {
+            return Http::post($this->baseUrl, $payload, $headers);
+        } finally {
+            if ($restoreTimeout) {
+                Http::timeout(self::HTTP_DEFAULT_TIMEOUT);
+            }
+        }
     }
 
     /** @return array<string, string> */
@@ -266,11 +285,15 @@ final class McpClient
     {
         $body = trim($response->body());
         if ($body === '') {
-            throw new AiException('MCP ' . $action . ' failed: empty response body.');
+            throw new AiException(
+                'MCP ' . $action . ' failed (HTTP ' . $response->status() . '): empty response body.'
+            );
         }
         $data = json_decode($body, true);
         if (!is_array($data)) {
-            throw new AiException('MCP ' . $action . ' failed: response is not valid JSON.');
+            throw new AiException(
+                'MCP ' . $action . ' failed (HTTP ' . $response->status() . '): response is not valid JSON.'
+            );
         }
         /** @var array<string, mixed> $data */
         if ($response->status() >= 400) {

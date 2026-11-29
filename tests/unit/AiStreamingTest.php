@@ -146,9 +146,9 @@ final class AiStreamingTest extends TestCase
         $attempts = 0;
         while ($attempts < 3) {
             $attempts++;
-            $pid = (int) trim((string) shell_exec(
-                'php8.4 -S 127.0.0.1:' . self::PORT . ' ' . escapeshellarg($router) . ' > ' . escapeshellarg($log) . ' 2>&1 & echo $!'
-            ));
+            $command = 'php8.4 -S 127.0.0.1:' . self::PORT . ' ' . escapeshellarg($router)
+                . ' > ' . escapeshellarg($log) . ' 2>&1 & echo $!';
+            $pid = (int) trim((string) shell_exec($command));
             $this->serverPid = $pid > 0 ? $pid : null;
             $deadline = microtime(true) + 5.0;
             while (microtime(true) < $deadline) {

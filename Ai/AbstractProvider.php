@@ -21,6 +21,13 @@ use Siro\Core\HttpResponse;
  */
 abstract class AbstractProvider implements LlmProvider
 {
+    /**
+     * Http's own default timeout (seconds). Http::timeout() is a
+     * setter-only global with no getter, so callers that temporarily
+     * change it can only restore this framework default afterwards.
+     */
+    private const HTTP_DEFAULT_TIMEOUT = 30;
+
     /** @var (callable(string, string, array<string, mixed>, array<string, string>): HttpResponse)|null */
     protected mixed $transport;
 
@@ -61,21 +68,36 @@ abstract class AbstractProvider implements LlmProvider
             return ($this->transport)($method, $url, $payload, $headers);
         }
 
-        // Per-provider timeout via the shared Http client (global default;
-        // restored by the caller is unnecessary — the configured AI
-        // timeout is the app's outbound default for these calls).
-        Http::timeout($this->timeout);
-
-        if ($method === 'GET') {
-            return Http::get($url, [], $headers);
+        // Per-provider timeout via the shared Http client. Http::timeout()
+        // sets a process-global default, so only touch it when this
+        // provider's timeout differs from Http's own default, and restore
+        // that default afterwards (try/finally) so later callers are not
+        // affected by this provider's setting.
+        $restoreTimeout = $this->timeout !== self::HTTP_DEFAULT_TIMEOUT;
+        if ($restoreTimeout) {
+            Http::timeout($this->timeout);
         }
 
-        $headers['Content-Type'] = 'application/json';
-        return Http::post($url, $payload, $headers);
+        try {
+            if ($method === 'GET') {
+                return Http::get($url, [], $headers);
+            }
+
+            $headers['Content-Type'] = 'application/json';
+            return Http::post($url, $payload, $headers);
+        } finally {
+            if ($restoreTimeout) {
+                Http::timeout(self::HTTP_DEFAULT_TIMEOUT);
+            }
+        }
     }
 
     /**
      * Throw on non-2xx, otherwise return the decoded JSON body.
+     *
+     * The status is checked through decodeJson()'s message: a non-JSON
+     * error body (e.g. an HTML 500 page) still reports its HTTP status
+     * instead of only "response is not valid JSON".
      *
      * @return array<string, mixed>
      */
@@ -102,12 +124,17 @@ abstract class AbstractProvider implements LlmProvider
     {
         $body = trim($response->body());
         if ($body === '') {
-            throw new AiException($this->name() . ' ' . $action . ' failed: empty response body.');
+            throw new AiException(
+                $this->name() . ' ' . $action . ' failed (HTTP ' . $response->status() . '): empty response body.'
+            );
         }
 
         $data = json_decode($body, true);
         if (!is_array($data)) {
-            throw new AiException($this->name() . ' ' . $action . ' failed: response is not valid JSON.');
+            throw new AiException(
+                $this->name() . ' ' . $action . ' failed (HTTP ' . $response->status()
+                . '): response is not valid JSON.'
+            );
         }
 
         /** @var array<string, mixed> $data */

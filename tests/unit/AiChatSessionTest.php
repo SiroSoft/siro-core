@@ -9,13 +9,21 @@ use Siro\Core\Ai\SseResponse;
 use Siro\Core\Http;
 use Siro\Core\Tests\TestCase;
 
-require_once __DIR__ . '/FakeEchoProvider.php';
-
 final class AiChatSessionTest extends TestCase
 {
     private const PORT = 18901;
 
     private ?int $serverPid = null;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // FakeEchoProvider lives in tests/unit/ (lowercase), which the
+        // PSR-4 autoloader (Siro\Core\Tests\ -> tests/) cannot resolve —
+        // load it here, as AiMcpClientTest does for its fixtures, so the
+        // file stays side-effect-free at the top level (PSR1).
+        require_once __DIR__ . '/FakeEchoProvider.php';
+    }
 
     protected function tearDown(): void
     {
@@ -99,6 +107,43 @@ final class AiChatSessionTest extends TestCase
         $sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n"
             . "data: {\"choices\":[{\"delta\":{\"content\":\"world\"}}]}\n\n";
         $this->assertSame('Hello world', SseResponse::extractText(SseResponse::parse($sse)));
+    }
+
+    public function testStreamAskReturnsModelFromOptions(): void
+    {
+        $this->startServer();
+        Http::allowPrivateIp(true);
+
+        $session = new ChatSession(new FakeEchoProvider());
+        $tokens = [];
+        $result = $session->streamAsk('Hi', static function (string $token) use (&$tokens): void {
+            $tokens[] = $token;
+        }, ['stream_url' => 'http://127.0.0.1:' . self::PORT . '/stream', 'model' => 'gpt-4o-mini']);
+
+        $this->assertSame('Hello world', $result['content']);
+        $this->assertSame('gpt-4o-mini', $result['model']);
+        // SSE deltas carry no usage metadata, so usage stays zeroed.
+        $this->assertSame(
+            ['prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0],
+            $result['usage']
+        );
+    }
+
+    public function testStreamAskReturnsModelFromPayloadWhenNoOption(): void
+    {
+        $this->startServer();
+        Http::allowPrivateIp(true);
+
+        $session = new ChatSession(new FakeEchoProvider());
+        $tokens = [];
+        $result = $session->streamAsk('Hi', static function (string $token) use (&$tokens): void {
+            $tokens[] = $token;
+        }, [
+            'stream_url' => 'http://127.0.0.1:' . self::PORT . '/stream',
+            'payload' => ['model' => 'gpt-4o-mini', 'messages' => [], 'stream' => true],
+        ]);
+
+        $this->assertSame('gpt-4o-mini', $result['model']);
     }
 
     // --- Mock server helpers (same mock as AiStreamingTest) ---
