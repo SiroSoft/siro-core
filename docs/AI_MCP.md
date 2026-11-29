@@ -65,3 +65,16 @@ production web image.
 See the complete operational guide in the
 [`siro-mcp-server`](https://github.com/SiroSoft/siro-mcp-server-/blob/v0.3.0/docs/OPERATIONS.md)
 repository.
+
+## Core introspection contract (v1.6.0, G9)
+
+siro-core v1.6.0 exposes a versioned introspection contract for the external
+`siro-mcp-server` package to consume: `Siro\Core\Ai\Mcp\IntrospectionContract`
+(`VERSION = '1.0'`) with `routes()`, `models()`, and `traces()`. The contract
+is versioned so the MCP server does not break when core changes; bump the
+version only with a deliberate, documented change.
+
+Core also ships an MCP *client* for calling external MCP tools:
+`Siro\Core\Ai\Mcp\McpClient` (JSON-RPC 2.0 over HTTP, `initialize()` /
+`listTools()` / `callTool()`; SSRF protection always on; bearer/OAuth2 auth
+via `setAuth()`).

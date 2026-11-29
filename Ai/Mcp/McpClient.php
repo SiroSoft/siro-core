@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Siro\Core\Ai\Mcp;
 
 use Siro\Core\Ai\AiException;
+use Siro\Core\Ai\SseResponse;
 use Siro\Core\Http;
 use Siro\Core\HttpResponse;
 
@@ -28,12 +29,10 @@ use Siro\Core\HttpResponse;
  * `Authorization` header passed to the constructor. The token is never
  * logged and never appears in an exception message.
  *
- * SSE transport: streaming uses the frozen `Http::stream()` signature
- * (CONTRACT.md §2, owned by A2 — it does not exist in this lane yet), so
- * there is no streaming call method here. The SSE *parsing* path is
- * implemented in-lane as the pure function `parseSse()` (same semantics
- * as the frozen `Ai\SseResponse::parse()`); the SSE end-to-end test runs
- * at integration, where `Http::stream()` exists.
+ * SSE transport: streaming uses `Http::stream()` (CONTRACT.md §2, A2).
+ * There is no streaming call method here yet — the SSE end-to-end test
+ * runs at integration. The SSE *parsing* path delegates to A2's
+ * `Ai\SseResponse::parse()` via the pure function `parseSse()` below.
  *
  * @package Siro\Core\Ai
  */
@@ -165,58 +164,16 @@ final class McpClient
     /**
      * Parse one SSE body into events — pure function, no I/O.
      *
-     * Same semantics as the frozen `Ai\SseResponse::parse()` (A2 owns that
-     * file): handles `data:` / `event:` lines, multi-line data (joined with
-     * `\n`), ignores `:comment` lines and `data: [DONE]` lines. Integration
-     * should delegate to `SseResponse::parse()` once A2 lands; this copy
-     * exists so the parsing path is unit-tested in-lane before then.
+     * Thin delegate to A2's `Ai\SseResponse::parse()` (same semantics:
+     * `data:` / `event:` lines, multi-line data joined with `\n`,
+     * ignores `:comment` lines and `data: [DONE]` lines). Kept so the
+     * parsing path stays unit-tested through this class.
      *
      * @return list<array{event: string|null, data: string}>
      */
     public static function parseSse(string $body): array
     {
-        /** @var list<array{event: string|null, data: string}> $events */
-        $events = [];
-        $event = null;
-        /** @var list<string> $dataLines */
-        $dataLines = [];
-        $lines = preg_split('/\r\n|\r|\n/', $body);
-        if ($lines === false) {
-            return [];
-        }
-        foreach ($lines as $line) {
-            if ($line === '') {
-                if ($dataLines !== [] || $event !== null) {
-                    $events[] = ['event' => $event, 'data' => implode("\n", $dataLines)];
-                }
-                $event = null;
-                $dataLines = [];
-                continue;
-            }
-            if (str_starts_with($line, ':')) {
-                continue;
-            }
-            $colon = strpos($line, ':');
-            if ($colon === false) {
-                $field = $line;
-                $value = '';
-            } else {
-                $field = substr($line, 0, $colon);
-                $value = substr($line, $colon + 1);
-                if (str_starts_with($value, ' ')) {
-                    $value = substr($value, 1);
-                }
-            }
-            if ($field === 'event') {
-                $event = $value;
-            } elseif ($field === 'data' && $value !== '[DONE]') {
-                $dataLines[] = $value;
-            }
-        }
-        if ($dataLines !== [] || $event !== null) {
-            $events[] = ['event' => $event, 'data' => implode("\n", $dataLines)];
-        }
-        return $events;
+        return SseResponse::parse($body);
     }
 
     /**

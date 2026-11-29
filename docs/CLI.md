@@ -7,7 +7,7 @@ sidebar_label: C LI
 
 # CLI Reference
 
-All 102 SiroPHP CLI commands, grouped by category.
+All 105 SiroPHP CLI commands, grouped by category.
 
 > Run `php siro list` to see all commands or `php siro <command> --help` for details.
 
@@ -90,7 +90,7 @@ class ServiceProvider
 
 ```bash
 php siro                    # Core workflow overview
-php siro list               # List all 102 commands grouped by category
+php siro list               # List all 105 commands grouped by category
 php siro <command> --help   # Detailed help for a specific command
 php siro -h                 # Shorthand help overview
 php siro --version          # Show version (1.5.0)
@@ -98,7 +98,7 @@ php siro --version          # Show version (1.5.0)
 
 ---
 
-## make:* — Code Generators (29 commands)
+## make:* — Code Generators (31 commands)
 
 | Command | Description | Usage |
 |---|---|---|
@@ -107,6 +107,8 @@ php siro --version          # Show version (1.5.0)
 | `make:model` | Generate Eloquent-style model | `php siro make:model <name>` |
 | `make:migration` | Generate database migration | `php siro make:migration <name>` |
 | `make:crud` | Full CRUD with model, migration, repository, service, controller, resource, routes, and feature test | `php siro make:crud <name> [--simple] [--seed] [--force] [--with-rbac] [--without-service] [--without-repository]` |
+| `make:agent` | Generate an AI agent class (G9) | `php siro make:agent <name> [--force]` |
+| `make:tool` | Generate an AI tool class (G9) | `php siro make:tool <name> [--mutating] [--force]` |
 | `make:service` | Generate service class | `php siro make:service <name>` |
 | `make:repository` | Generate repository class | `php siro make:repository <name>` |
 | `make:resource` | Generate API resource transformer | `php siro make:resource <name>` |
@@ -313,7 +315,7 @@ php siro deploy --init                    # First-time deploy setup
 
 ---
 
-## system:* — System & Utility (29 commands)
+## system:* — System & Utility (30 commands)
 
 | Command | Description | Usage |
 |---|---|---|
@@ -338,6 +340,7 @@ php siro deploy --init                    # First-time deploy setup
 | `route:rules` | Show validation rules for all routes | `php siro route:rules` |
 | `trace:list` | List recent request traces | `php siro trace:list [--limit=20]` |
 | `rate:status` | Rate limiter dashboard | `php siro rate:status` |
+| `ai:test-connection` | Test the configured LLM provider connection (G9) | `php siro ai:test-connection [--provider=openai]` |
 | `replay` | Replay the last trace (or by ID), risk-aware | `php siro replay [trace_id] [--force] [--edit] [--diff] [--dry-run]` |
 | `runtime` | Siro Runtime manager (install, switch, list) | `php siro runtime [action] [name]` |
 | `db` | Database manager (init, start, stop) | `php siro db [action] [--mysql] [--mysql-official]` |
@@ -505,6 +508,9 @@ Prefix matching also triggers suggestions (e.g. `migrat` → `migrate`, `migrate
 | 100 | `mercure:subscribe` | system:* |
 | 101 | `audit:verify` | system:* |
 | 102 | `audit:log` | system:* |
+| 103 | `ai:test-connection` | ai:* |
+| 104 | `make:agent` | make:* |
+| 105 | `make:tool` | make:* |
 
 ---
 

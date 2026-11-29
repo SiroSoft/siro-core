@@ -14,7 +14,7 @@ use Siro\Core\Env;
 /**
  * Regression tests for the META lane of the CLI smoke-fix round
  * (CLI-SMOKE-2026-11-27.md, META-M1): `help <command>` used to ignore its
- * argument and print the general 102-command help. It must now print the
+ * argument and print the general 105-command help. It must now print the
  * same per-command help as `<command> --help`.
  *
  * Also pins the cross-checks for the fix: `list --raw` / `list --json`
@@ -201,7 +201,7 @@ final class SmokeFixMetaTest extends TestCase
     // ==================== Cross-checks after the fix ====================
 
     #[Test]
-    public function listRawAndJsonStillReport103Commands(): void
+    public function listRawAndJsonStillReport105Commands(): void
     {
         // v1.5.0 command count at base 975b068 (100 + schedule:list + route:cache),
         // +1 for ai:test-connection (G9 A1). The fix must not add or remove any
@@ -209,7 +209,7 @@ final class SmokeFixMetaTest extends TestCase
         [$exitRaw, $outRaw] = $this->runConsole(['siro', 'list', '--raw']);
         $this->assertSame(0, $exitRaw);
         $rawCommands = array_values(array_filter(explode("\n", trim($outRaw)), fn(string $l) => $l !== ''));
-        $this->assertCount(103, $rawCommands, 'list --raw must still list 103 commands');
+        $this->assertCount(105, $rawCommands, 'list --raw must still list 105 commands');
 
         [$exitJson, $outJson] = $this->runConsole(['siro', 'list', '--json']);
         $this->assertSame(0, $exitJson);
@@ -219,7 +219,7 @@ final class SmokeFixMetaTest extends TestCase
         foreach ($decoded as $group) {
             $total += count($group['commands'] ?? []);
         }
-        $this->assertSame(103, $total, 'list --json must still list 103 commands');
+        $this->assertSame(105, $total, 'list --json must still list 105 commands');
         $jsonCommands = [];
         foreach ($decoded as $group) {
             foreach ($group['commands'] ?? [] as $item) {
@@ -228,7 +228,7 @@ final class SmokeFixMetaTest extends TestCase
         }
         sort($rawCommands);
         sort($jsonCommands);
-        $this->assertSame($rawCommands, $jsonCommands, 'list --raw and list --json must name the same 103 commands');
+        $this->assertSame($rawCommands, $jsonCommands, 'list --raw and list --json must name the same 105 commands');
     }
 
     // ==================== Pinned current behaviour (needs a decision) ====================

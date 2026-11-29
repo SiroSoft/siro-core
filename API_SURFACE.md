@@ -43,6 +43,37 @@ These are the primary developer-facing APIs.
 | `UploadedFile` | `Siro\Core` | — | STABLE |
 | `Http` | `Siro\Core` | — | STABLE |
 
+### AI (G9, v1.6.0)
+
+New in v1.6.0, all EXPERIMENTAL. Zero extra dependencies: providers talk
+over the existing `Http` client, keys are encrypted via `Encrypter`.
+
+| Class | Namespace | Public Methods | Classification |
+|-------|-----------|---------------|----------------|
+| `LlmProvider` (interface) | `Siro\Core\Ai` | 5 | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `AiException` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `AbstractProvider` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `OpenAiCompatibleProvider` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `AnthropicProvider` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `GeminiProvider` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `ProviderFactory` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `ChatSession` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `SseResponse` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `StructuredOutput` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `Agent` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `Tool` (interface) | `Siro\Core\Ai` | 5 | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `ToolRegistry` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `Embeddings` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `VectorStore` (interface) | `Siro\Core\Ai` | 1 | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `SimilaritySearch` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `OpenAiFileSearchStore` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `McpClient` | `Siro\Core\Ai\Mcp` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `IntrospectionContract` | `Siro\Core\Ai\Mcp` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `BudgetTracker` | `Siro\Core\Ai\Budget` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `ConversationStore` (interface) | `Siro\Core\Ai` | 3 | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `SqliteConversationStore` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `ProcessConversationJob` | `Siro\Core\Ai\Jobs` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
+
 ### Database
 
 | Class | Namespace | Public Methods | Classification |
@@ -251,6 +282,20 @@ These are the primary developer-facing APIs.
 | 95 | `tinker` | EXPERIMENTAL |
 | 96 | `trace:list` | STABLE |
 | 97 | `up` | STABLE |
+
+### Added in v1.6.0 (G9)
+
+Note: the §4/§8 totals (97 commands) predate v1.5.0 — the v1.5.x additions
+(`schedule:list`, `route:cache`, and the 102-command smoke fixes) were never
+counted here, so these rows continue the numbering from the last verified
+surface instead of renumbering the table. A full surface recount is out of
+G9 scope.
+
+| # | Command | Classification |
+|---|---------|----------------|
+| 103 | `ai:test-connection` | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| 104 | `make:agent` | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| 105 | `make:tool` | EXPERIMENTAL (v1.6.0: G9 AI track) |
 
 ### Aliases (7)
 
