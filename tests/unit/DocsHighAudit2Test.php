@@ -166,16 +166,21 @@ final class DocsHighAudit2Test extends TestCase
     }
 
     // =========================================================================
-    // D-02 — no double-submit-cookie fallback claim; dead Origin/Referer
-    // reads are gone from CsrfMiddleware
+    // D-02 — CSRF stateless fallback: IMPLEMENTED (post-v1.6.1 backlog,
+    // audit #2 L5) — the doc used to say no working fallback exists; it now
+    // describes the double-submit-cookie fallback
     // =========================================================================
 
-    public function testSecurityDocNoLongerClaimsDoubleSubmitFallback(): void
+    public function testSecurityDocDescribesStatelessFallback(): void
     {
         $doc = $this->repoFile('docs/SECURITY.md');
         $this->assertStringNotContainsString('Double-Submit Cookie (Stateless API)', $doc);
         $this->assertStringNotContainsString('falls back to comparing a `csrf_token` cookie', $doc);
-        $this->assertStringContainsString('No stateless (double-submit-cookie) fallback', $doc);
+        $this->assertStringNotContainsString('No stateless (double-submit-cookie) fallback', $doc);
+        $this->assertStringNotContainsString('no working stateless fallback', $doc);
+        $this->assertStringNotContainsString('treat it as dead code', $doc);
+        $this->assertStringContainsString('### Stateless (double-submit-cookie) fallback', $doc);
+        $this->assertStringContainsString('handleStatelessFallback', $doc);
     }
 
     public function testCsrfMiddlewareHasNoDeadOriginRefererReads(): void

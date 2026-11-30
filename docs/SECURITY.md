@@ -139,24 +139,19 @@ fetch('/api/data', {
 });
 ```
 
-### No stateless (double-submit-cookie) fallback
+### Stateless (double-submit-cookie) fallback
 
-There is **no working stateless fallback**. `CsrfMiddleware` validates the
-per-session token only; it does not validate `Origin`/`Referer`, and no code
-in the framework ever sets a `csrf_token` cookie, so a double-submit-cookie
-comparison cannot succeed. If the session cannot be started, state-changing
-requests are rejected with HTTP 419. Stateless (Bearer/API-key) APIs do not
-need CSRF protection — the cookie-based session is what CSRF targets — so do
-not rely on this middleware for them.
-
-Only the session-token strategy exists, and a missing or mismatched
-session token returns HTTP 419. There is no second strategy: the
-unreachable fallback branch in `CsrfMiddleware` (run only when the
-session cannot be started) compares a `csrf_token` cookie the
-framework never sets, so it cannot succeed in practice — and if it
-ever did run, it would accept any request whose cookie and header the
-caller set to the same value, since it only checks that the two match.
-Do not rely on it; treat it as dead code.
+When the session cannot be started, `CsrfMiddleware` falls back to a
+double-submit-cookie check (`CsrfMiddleware::handleStatelessFallback()`):
+if no usable `csrf_token` cookie exists, the middleware issues one and
+rejects the request with HTTP 419, so the client can retry with the token
+echoed in the `X-CSRF-TOKEN` (or `X-XSRF-TOKEN`) header; otherwise the
+cookie and header are compared with `hash_equals()`. The cookie is
+deliberately not `HttpOnly` (JavaScript must read it to echo it) and its
+`Secure` flag follows the request scheme, like the session cookie. It does
+not validate `Origin`/`Referer`. Stateless (Bearer/API-key) APIs do not
+need CSRF protection — the cookie-based session is what CSRF targets — so
+do not rely on this middleware for them.
 
 ## Session Cookie
 

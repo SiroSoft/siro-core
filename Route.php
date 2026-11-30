@@ -15,6 +15,13 @@ namespace Siro\Core;
  * As a configurator, allows chaining:
  *   Route::get('/path', $handler)->middleware([...])->cache(60)
  *
+ * Limitation (post-v1.6.1 H8): a configurator returned by a pre-boot
+ * Route::get()/post()/… call holds the throwaway router (readonly), so
+ * ->middleware()/->where()/->cache() chained onto it AFTER boot apply to
+ * the cleared throwaway and are lost — only ->name() still works (it
+ * writes the static registry). Chain attributes immediately when
+ * registering; do not hold a configurator across App::boot().
+ *
  * @package Siro\Core
  */
 final class Route
