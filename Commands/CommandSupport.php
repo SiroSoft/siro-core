@@ -377,4 +377,221 @@ trait CommandSupport
         return $basePath . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'logs' . DIRECTORY_SEPARATOR .
             'traces';
     }
+
+    // ── Post-v1.6.1 CLI lane helpers ──────────────────────────────────
+
+    /**
+     * R1C-N5: reject traversal in a raw generator name BEFORE studly()
+     * mangling. Mangling silently turned `../Widget` into `Widget`
+     * (exit 0, file written) — the name was never validated. A generator
+     * name must be a plain identifier-ish string: no path separators,
+     * no `..`, no NUL bytes. Call on the RAW name, before any
+     * studly()/normalize step.
+     */
+    protected function requireSafeGeneratorName(string $rawName, string $kind, string $example): bool
+    {
+        if (
+            $rawName === '' || str_contains($rawName, '/') || str_contains($rawName, '\\')
+            || str_contains($rawName, '..') || str_contains($rawName, "\0")
+        ) {
+            $this->write(
+                "Invalid {$kind} name '{$rawName}': names must not contain path separators, '..', or NUL bytes."
+            );
+            $this->write("  Example: {$example}");
+            return false;
+        }
+        return true;
+    }
+
+    /** R1C-N7: is this path absolute (POSIX or Windows)? */
+    protected static function isAbsolutePath(string $path): bool
+    {
+        return str_starts_with($path, '/') || str_starts_with($path, '\\')
+            || (bool) preg_match('/^[A-Za-z]:[\\\\\\/]/', $path);
+    }
+
+    /** R1C-N7: lexical `.`/`..` resolution (no filesystem access). */
+    protected static function normalizePath(string $path): string
+    {
+        $path = str_replace('\\', '/', $path);
+        $isAbsolute = str_starts_with($path, '/');
+        $parts = [];
+        foreach (explode('/', $path) as $part) {
+            if ($part === '' || $part === '.') {
+                continue;
+            }
+            if ($part === '..') {
+                array_pop($parts);
+                continue;
+            }
+            $parts[] = $part;
+        }
+        $normalized = implode('/', $parts);
+        return $isAbsolute ? '/' . $normalized : $normalized;
+    }
+
+    /**
+     * R1C-N7: resolve a generator `--output` path. Refuses writes outside
+     * the project root and refuses overwriting an existing file, unless
+     * `--force` is passed. Returns the absolute target path, or null after
+     * printing an error (the caller must then return 1 without writing).
+     * A directory as target always errors.
+     */
+    protected function resolveGeneratorOutput(string $output, string $basePath, bool $force): ?string
+    {
+        $root = rtrim(self::normalizePath($basePath), '/');
+        $target = self::isAbsolutePath($output)
+            ? self::normalizePath($output)
+            : self::normalizePath($root . '/' . $output);
+        if (!$force) {
+            if ($target !== $root && !str_starts_with($target, $root . '/')) {
+                $this->error("Refusing to write outside the project root: {$output}");
+                $this->write('  Use --force to write outside the project root.');
+                return null;
+            }
+            if (is_file($target)) {
+                $this->error("File already exists: {$output}");
+                $this->write('  Use --force to overwrite it.');
+                return null;
+            }
+        }
+        if (is_dir($target)) {
+            $this->error("Cannot write to a directory: {$output}");
+            return null;
+        }
+        return $target;
+    }
+
+    /**
+     * L17: render an internal file path relative to the project root so
+     * error output never leaks absolute server paths.
+     */
+    protected function relativePath(string $path, string $basePath): string
+    {
+        $normalized = self::normalizePath($path);
+        $root = rtrim(self::normalizePath($basePath), '/');
+        if ($normalized === $root) {
+            return '.';
+        }
+        if (str_starts_with($normalized, $root . '/')) {
+            return substr($normalized, strlen($root) + 1);
+        }
+        // Outside the project: show it relative to the framework root when
+        // possible, else just the basename — never the full absolute path.
+        $frameworkRoot = self::normalizePath(dirname(__DIR__));
+        if (str_starts_with($normalized, $frameworkRoot . '/')) {
+            return 'siro-core/' . substr($normalized, strlen($frameworkRoot) + 1);
+        }
+        return basename($normalized);
+    }
+
+    /**
+     * R1A-note-2: detect inet_aton-style encoded IP literals — the forms
+     * curl resolves differently from the host string the operator sees in
+     * the trace (hex `0x7f000001`, octal `0177.0.0.1`, short forms `127.1`,
+     * single numbers `2130706433`). A canonical dotted quad (four decimal
+     * octets, no leading zeros, no `0x`) is NOT encoded and returns false.
+     */
+    protected static function isEncodedIpLiteral(string $host): bool
+    {
+        $host = strtolower(trim($host));
+        if (preg_match('/^(.+):(\d+)$/', $host, $m) === 1) {
+            $host = $m[1];
+        }
+        if ($host === '' || str_contains($host, '[') || str_contains($host, ':')) {
+            return false; // IPv6 / bracketed — not an inet_aton literal.
+        }
+        $parts = explode('.', $host);
+        if (count($parts) > 4) {
+            return false; // not an IP literal at all (a hostname)
+        }
+        if (count($parts) < 4) {
+            // Short form / single number: encoded only when every part
+            // looks numeric or hex (else it is a hostname like "localhost").
+            foreach ($parts as $part) {
+                if (preg_match('/^(0x[0-9a-f]+|0[0-7]*|[0-9]+)$/', $part) !== 1) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        // Four parts: encoded unless all four are plain decimal octets.
+        foreach ($parts as $part) {
+            if (preg_match('/^0x[0-9a-f]+$/', $part) === 1) {
+                return true;
+            }
+            if (preg_match('/^0[0-9]+$/', $part) === 1) {
+                return true; // leading zero → octal
+            }
+            if (preg_match('/^[0-9]+$/', $part) !== 1) {
+                return false; // non-numeric part → hostname, not a literal
+            }
+            if ((int) $part > 255) {
+                return false; // not a valid quad; hostname-ish
+            }
+        }
+        return false;
+    }
+
+    /**
+     * R1A-note-2: shared replay-host validation.
+     *
+     * TRUST BOUNDARY: replay targets are operator-controlled local dev
+     * servers — localhost and private hosts are the POINT of replay and
+     * are NOT blocked. This validator only rejects hosts curl would
+     * interpret differently from what the operator sees (malformed
+     * syntax, out-of-range ports, encoded IP literals). A plain
+     * dotted-quad literal such as 169.254.169.254 is accepted: the
+     * operator explicitly recorded it in their own trace. The
+     * authoritative SSRF guard for server-side requests remains
+     * Http::validateUrl(); replay is a local operator tool whose
+     * targets come from the operator's own traces.
+     */
+    protected static function isSafeReplayHost(string $host): bool
+    {
+        $host = trim($host);
+        if ($host === '') {
+            return false;
+        }
+        // [ipv6] or [ipv6]:port
+        if (str_starts_with($host, '[')) {
+            if (preg_match('/^\[([0-9a-fA-F:]+)\](?::(\d+))?$/', $host, $m) !== 1) {
+                return false;
+            }
+            if (filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+                return false;
+            }
+            if (isset($m[2]) && ((int) $m[2] < 1 || (int) $m[2] > 65535)) {
+                return false;
+            }
+            return true;
+        }
+        $port = null;
+        if (preg_match('/^(.+):(\d+)$/', $host, $m) === 1) {
+            $host = $m[1];
+            $port = (int) $m[2];
+        } elseif (str_contains($host, ':')) {
+            return false; // bare colon without a numeric port
+        }
+        if ($port !== null && ($port < 1 || $port > 65535)) {
+            return false;
+        }
+        if (self::isEncodedIpLiteral($host)) {
+            return false;
+        }
+        // Hostname or canonical dotted quad: letters, digits, dots, hyphens.
+        if (preg_match('/^[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?$/', $host) !== 1) {
+            return false;
+        }
+        // A dotted quad must be four valid octets.
+        $parts = explode('.', $host);
+        if (count($parts) === 4 && preg_match('/^[0-9.]+$/', $host) === 1) {
+            foreach ($parts as $part) {
+                if ($part === '' || (int) $part > 255) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
 }

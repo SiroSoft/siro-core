@@ -133,7 +133,7 @@ final class DbWhyCommand implements \Siro\Core\Commands\CommandInterface
 
         if ($traceFiles === []) {
             $this->write('  ' . self::YELLOW . 'No traces found.' . self::RESET);
-            return 1;
+            return 0; // F9: empty result = success, not an error.
         }
 
         $slowQueries = [];

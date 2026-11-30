@@ -21,6 +21,13 @@ final class MakeObserverCommand implements \Siro\Core\Commands\CommandInterface
             return 1;
         }
 
+        // R1C-N5: validate the RAW name before studly()/normalize
+        // mangling — mangling silently turned '../Evil' into 'Evil'
+        // (exit 0, file written). Safety must not rest on mangling.
+        if (!$this->requireSafeGeneratorName($name, 'Observer', 'php siro make:observer ProductObserver')) {
+            return 1;
+        }
+
         $class = $this->studly($name);
         $suffix = 'Observer';
         if (!str_ends_with($class, $suffix)) {

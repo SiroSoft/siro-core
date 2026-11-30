@@ -4,6 +4,21 @@ declare(strict_types=1);
 
 namespace Siro\Core\Commands;
 
+/**
+ * Tail recent requests.
+ *
+ * F8 (post-v1.6.1): reads the structured request TRACE files
+ * (storage/logs/traces), the same source `log:top`, `log:export`,
+ * `trace:list`, `debug:last` and `replay` use. The old implementation
+ * read only the daily text logs (storage/logs/daily), so a request
+ * recorded by `api:test` (which writes traces, never daily lines) was
+ * invisible here — `log:tail` and `log:top` disagreed about the same
+ * traffic.
+ *
+ * `--type` filters the traces: `request` (all), `slow` (time_ms > 100),
+ * `error` (status >= 500 or an exception recorded); any other type
+ * matches nothing and exits 0 (F9: empty result = success).
+ */
 final class LogTailCommand implements \Siro\Core\Commands\CommandInterface
 {
     use CommandSupport;
@@ -15,8 +30,6 @@ final class LogTailCommand implements \Siro\Core\Commands\CommandInterface
     /** @param array<int, string> $args */
     public function run(array $args): int
     {
-        $dailyDir = $this
-            ->basePath . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'logs' . DIRECTORY_SEPARATOR . 'daily';
         $type = 'request'; // default
         $lines = 20;
         $follow = false;
@@ -31,30 +44,47 @@ final class LogTailCommand implements \Siro\Core\Commands\CommandInterface
             }
         }
 
-        // Pick the latest daily log file (scan month subdirs)
-        $files = glob($dailyDir . DIRECTORY_SEPARATOR . '????-??' . DIRECTORY_SEPARATOR . $type . '-*.log') ?: [];
+        $tracesDir = $this->getTracesDir($this->basePath);
+        $files = $this->findRecentTraceFiles($tracesDir, 10000);
         if ($files === []) {
-            $this->write("No {$type} log files found in {$dailyDir}");
-            return 1;
+            // F9: empty result = success, not an error.
+            $this->write("No traces found in {$tracesDir}");
+            return 0;
         }
-        usort($files, fn(string $a, string $b) => filemtime($b) <=> filemtime($a));
-        $logFile = $files[0];
+        // Oldest first so the tail reads chronologically.
+        usort($files, static fn(string $a, string $b): int => filemtime($a) <=> filemtime($b));
 
-        $this->write("  \033[1;33mTail: " . basename($logFile) . "\033[0m");
+        $entries = [];
+        foreach ($files as $file) {
+            $data = json_decode((string) file_get_contents($file), true);
+            if (!is_array($data)) {
+                continue;
+            }
+            // Trace files are string-keyed objects; drop any non-string
+            // keys so downstream code can rely on array<string, mixed>.
+            /** @var array<string, mixed> $data */
+            $data = array_filter(
+                $data,
+                static fn(int|string $key): bool => is_string($key),
+                ARRAY_FILTER_USE_KEY
+            );
+            if ($this->matchesType($data, $type)) {
+                $entries[] = $data;
+            }
+        }
+
+        if ($entries === []) {
+            $this->write("No '{$type}' traces found.");
+            return 0;
+        }
+
+        $this->write("  \033[1;33mTail: traces\033[0m");
         $this->write("  \033[90mType: {$type} | Lines: {$lines}\033[0m");
         $this->write('');
 
-        // Read last N lines
-        $content = file($logFile);
-        if ($content === false) {
-            $this->write("Cannot read log file: {$logFile}");
-            return 1;
-        }
-
-        $total = count($content);
-        $start = max(0, $total - $lines);
-        for ($i = $start; $i < $total; $i++) {
-            $this->printLine($content[$i]);
+        $slice = array_slice($entries, -$lines);
+        foreach ($slice as $data) {
+            $this->printTraceLine($data);
         }
 
         if ($follow) {
@@ -69,30 +99,77 @@ final class LogTailCommand implements \Siro\Core\Commands\CommandInterface
             if (function_exists('pcntl_async_signals')) {
                 pcntl_async_signals(true);
             }
-            $lastSize = filesize($logFile);
+            $lastSeen = 0;
+            foreach ($files as $file) {
+                $mtime = filemtime($file);
+                if ($mtime !== false && $mtime > $lastSeen) {
+                    $lastSeen = $mtime;
+                }
+            }
             // @phpstan-ignore-next-line while.alwaysTrue
             while (true) {
                 if (function_exists('pcntl_signal_dispatch')) {
                     pcntl_signal_dispatch();
                 }
-                clearstatcache(true, $logFile);
-                $currentSize = filesize($logFile);
-                if ($currentSize > $lastSize) {
-                    $fh = fopen($logFile, 'r');
-                    if ($fh) {
-                        fseek($fh, (int) $lastSize);
-                        while (($line = fgets($fh)) !== false) {
-                            $this->printLine((string) $line);
-                        }
-                        fclose($fh);
+                $newFiles = $this->findRecentTraceFiles($tracesDir, 10000);
+                $fresh = [];
+                foreach ($newFiles as $file) {
+                    $mtime = filemtime($file);
+                    if ($mtime !== false && $mtime > $lastSeen) {
+                        $fresh[$file] = $mtime;
                     }
-                    $lastSize = $currentSize;
+                }
+                if ($fresh !== []) {
+                    asort($fresh);
+                    foreach (array_keys($fresh) as $file) {
+                        $data = json_decode((string) file_get_contents($file), true);
+                        if (is_array($data)) {
+                            /** @var array<string, mixed> $data */
+                            $data = array_filter(
+                                $data,
+                                static fn(int|string $key): bool => is_string($key),
+                                ARRAY_FILTER_USE_KEY
+                            );
+                            if ($this->matchesType($data, $type)) {
+                                $this->printTraceLine($data);
+                            }
+                        }
+                        $mtime = filemtime($file);
+                        if ($mtime !== false && $mtime > $lastSeen) {
+                            $lastSeen = $mtime;
+                        }
+                    }
                 }
                 usleep(250000);
             }
         }
 
         return 0;
+    }
+
+    /** @param array<string, mixed> $data */
+    private function matchesType(array $data, string $type): bool
+    {
+        return match ($type) {
+            'request' => true,
+            'slow' => is_numeric($data['time_ms'] ?? null) && (float) $data['time_ms'] > 100,
+            'error' => (is_numeric($data['status'] ?? null) && (int) $data['status'] >= 500)
+                || isset($data['exception']) || isset($data['error']),
+            default => false,
+        };
+    }
+
+    /** @param array<string, mixed> $data */
+    private function printTraceLine(array $data): void
+    {
+        $ts = $this->safeStr($data['started_at'] ?? $data['timestamp'] ?? '');
+        $method = strtoupper($this->safeStr($data['method'] ?? '?'));
+        $path = $this->safeStr($data['path'] ?? '/');
+        $status = is_numeric($data['status'] ?? null) ? (int) $data['status'] : 0;
+        $ms = $data['time_ms'] ?? 0;
+        $msStr = is_numeric($ms) ? number_format((float) $ms, 0) . 'ms' : $this->safeStr($ms);
+        $line = "[{$ts}] {$method} {$path} {$status} {$msStr}";
+        $this->printLine($line);
     }
 
     private function printLine(string $line): void
@@ -116,10 +193,9 @@ final class LogTailCommand implements \Siro\Core\Commands\CommandInterface
             }
         }
 
-        // Color error/slow keywords
-        $line = (string) preg_replace('/\b(error|exception|fatal|critical)\b/i', "\033[31m\$0\033[0m", $line);
-        $line = (string) preg_replace('/\b(warning|warn)\b/i', "\033[33m\$0\033[0m", $line);
-        $line = (string) preg_replace('/\b(slow)\b/i', "\033[35m\$0\033[0m", $line);
+        // NOTE: no keyword coloring here — a word-boundary regex would
+        // also match inside paths (e.g. "/api/slow") and corrupt them
+        // with escape codes. Status-code coloring above is the signal.
 
         $this->write('  ' . $line);
     }

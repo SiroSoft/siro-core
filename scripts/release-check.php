@@ -56,7 +56,11 @@ $steps = [
     ],
     ['name' => 'PHPStan (Level Max)', 'cmd' => $php . ' vendor/bin/phpstan analyse --level=max --no-progress'
         . ' --memory-limit=1G'],
-    ['name' => 'PHPUnit', 'cmd' => $php . ' vendor/bin/phpunit --no-progress'],
+    // G4: redirect phpunit's stdin from /dev/null inside the script
+    // itself — a TTY-less stdin left open made the gate hang ~17 min
+    // waiting on phpunit (QC's first gate attempt); callers must not
+    // have to remember to pipe stdin in.
+    ['name' => 'PHPUnit', 'cmd' => $php . ' vendor/bin/phpunit --no-progress < /dev/null'],
     // Live-MySQL migration gate (audit #3 M20): the PHPUnit suite runs on
     // SQLite, so a migration MySQL rejects — e.g. a Blueprint auto index
     // name over the 64-byte identifier limit (ERROR 1059, live-proven) —

@@ -54,7 +54,10 @@ final class App
 
         \Siro\Core\Env::reset();
         Env::load($this->basePath . DIRECTORY_SEPARATOR . '.env');
-        $this->validateSecurityConfig();
+        // NOTE (M23, post-v1.6.1): the JWT secret is validated LAZILY, only
+        // when JWT is actually used — Auth\JWT::secret() throws on a missing
+        // or weak secret at encode/decode time. Boot must not reject a
+        // read-only command (e.g. `route:list`) over a secret it never uses.
 
         $debug = Env::bool('APP_DEBUG', false);
         $appEnv = strtolower((string) Env::get('APP_ENV', 'production'));
@@ -599,6 +602,13 @@ final class App
         ]);
     }
 
+    /**
+     * Kept for explicit validation (and its unit test). No longer called at
+     * boot: JWT secrets are validated lazily at actual JWT use by
+     * Auth\JWT::secret() (M23), so read-only commands work without a secret.
+     *
+     * @phpstan-ignore method.unused (invoked by ArchitectureFixesTest via reflection)
+     */
     private function validateSecurityConfig(): void
     {
         $jwtSecret = (string) Env::get('JWT_SECRET', '');

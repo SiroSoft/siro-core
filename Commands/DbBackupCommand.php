@@ -121,22 +121,21 @@ final class DbBackupCommand implements \Siro\Core\Commands\CommandInterface
         // Prefer mysqldump when available
         $mysqldump = $this->findMysqldump();
         if ($mysqldump !== null) {
-            $cmd = sprintf(
-                '"%s" --host=%s --port=%d --user=%s %s %s --routines --single-transaction > "%s" 2>&1',
-                $mysqldump,
-                escapeshellarg($host),
-                $port,
-                escapeshellarg($user),
-                $pass !== '' ? '--password=' . escapeshellarg($pass) : '',
-                escapeshellarg($database),
-                $path,
-            );
-            exec($cmd, $outLines, $exitCode);
-            if ($exitCode === 0 && file_exists($path) && (int) filesize($path) > 0) {
-                return $this->maybeCompress($path, $compress);
+            // L16: credentials live in a 0600 option file, never on the
+            // command line (a `--password=` argument is visible in `ps`
+            // for the whole dump). Deleted right after the dump.
+            $defaultsFile = $this->writeMysqlDefaultsFile($config);
+            try {
+                $cmd = $this->buildMysqldumpCommand($mysqldump, $config, $path, $defaultsFile);
+                exec($cmd, $outLines, $exitCode);
+                if ($exitCode === 0 && file_exists($path) && (int) filesize($path) > 0) {
+                    return $this->maybeCompress($path, $compress);
+                }
+                // Fall through to PHP dump on failure
+                @unlink($path);
+            } finally {
+                @unlink($defaultsFile);
             }
-            // Fall through to PHP dump on failure
-            @unlink($path);
         }
 
         // PHP logical dump fallback
@@ -241,6 +240,67 @@ final class DbBackupCommand implements \Siro\Core\Commands\CommandInterface
             'size' => (int) filesize($gzPath),
             'compressed' => true
         ];
+    }
+
+    /**
+     * L16: write the MySQL credentials to a 0600 option file so the
+     * password never appears on the mysqldump command line (visible in
+     * `ps` for the whole dump). The caller deletes the file after the
+     * dump. Returns the file path.
+     *
+     * @param array<string, mixed> $config
+     */
+    private function writeMysqlDefaultsFile(array $config): string
+    {
+        $host = is_string($config['host'] ?? null) ? $config['host'] : '127.0.0.1';
+        $port = is_numeric($config['port'] ?? null) ? (int) $config['port'] : 3306;
+        $user = is_string($config['username'] ?? null) ? $config['username'] : '';
+        $pass = is_string($config['password'] ?? null) ? $config['password'] : '';
+        $file = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'siro-mysql-' . bin2hex(random_bytes(8)) . '.cnf';
+        $lines = ['[mysqldump]'];
+        $lines[] = 'host=' . $this->mysqlOptionValue($host);
+        $lines[] = 'port=' . $port;
+        if ($user !== '') {
+            $lines[] = 'user=' . $this->mysqlOptionValue($user);
+        }
+        if ($pass !== '') {
+            $lines[] = 'password=' . $this->mysqlOptionValue($pass);
+        }
+        file_put_contents($file, implode("\n", $lines) . "\n");
+        chmod($file, 0600);
+        return $file;
+    }
+
+    /**
+     * Quote one MySQL option-file value: backslash-escape `\` and `"`,
+     * then double-quote (safe for spaces, `#`, `;` and friends).
+     */
+    private function mysqlOptionValue(string $value): string
+    {
+        return '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $value) . '"';
+    }
+
+    /**
+     * L16: build the mysqldump invocation. `--defaults-extra-file` must
+     * be the first option; the command carries NO credential — no
+     * `--password`, and the password string appears nowhere in it.
+     *
+     * @param array<string, mixed> $config
+     */
+    private function buildMysqldumpCommand(
+        string $binary,
+        array $config,
+        string $outputPath,
+        string $defaultsFile
+    ): string {
+        $database = is_string($config['database'] ?? null) ? $config['database'] : '';
+        return sprintf(
+            '"%s" --defaults-extra-file=%s --routines --single-transaction %s > "%s" 2>&1',
+            $binary,
+            escapeshellarg($defaultsFile),
+            escapeshellarg($database),
+            $outputPath,
+        );
     }
 
     private function findMysqldump(): ?string

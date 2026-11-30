@@ -26,10 +26,10 @@ final class MakePostmanCommand implements \Siro\Core\Commands\CommandInterface
  */
     public function run(array $args): int
     {
+        // The output directory is created just before writing (after
+        // --output resolution), not eagerly here — an outside-root or
+        // refused --output must not create directories as a side effect.
         $postmanDir = $this->basePath . DIRECTORY_SEPARATOR . 'docs' . DIRECTORY_SEPARATOR . 'postman';
-        if (!is_dir($postmanDir)) {
-            mkdir($postmanDir, 0775, true);
-        }
         $output = $postmanDir . DIRECTORY_SEPARATOR . 'collection.json';
         $publicOutput = $this
             ->basePath . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'postman_collection.json';
@@ -39,10 +39,13 @@ final class MakePostmanCommand implements \Siro\Core\Commands\CommandInterface
         $filterMethod = null;
         $filterPath = null;
         $filterFlow = null;
+        $force = false;
 
         foreach ($args as $arg) {
             if (str_starts_with($arg, '--output=')) {
                 $output = substr($arg, 9);
+            } elseif ($arg === '--force') {
+                $force = true;
             } elseif (str_starts_with($arg, '--host=')) {
                 $host = substr($arg, 7);
             } elseif (str_starts_with($arg, '--tag=')) {
@@ -82,6 +85,15 @@ final class MakePostmanCommand implements \Siro\Core\Commands\CommandInterface
         if (!$this->isAbsolutePath($output)) {
             $output = $this->basePath . DIRECTORY_SEPARATOR . $output;
         }
+
+        // R1C-N7: refuse writes outside the project root and refuse
+        // overwriting an existing file, unless --force is passed. A
+        // typo'd --output must never silently clobber an unrelated file.
+        $resolved = $this->resolveGeneratorOutput($output, $this->basePath, $force);
+        if ($resolved === null) {
+            return 1;
+        }
+        $output = $resolved;
 
         $app = new App($this->basePath);
         $app->boot();

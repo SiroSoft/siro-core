@@ -4,6 +4,18 @@ declare(strict_types=1);
 
 namespace Siro\Core\Commands;
 
+/**
+ * Request statistics.
+ *
+ * F8 (post-v1.6.1): reads the structured request TRACE files
+ * (storage/logs/traces), the same source `log:top`, `log:export`,
+ * `trace:list`, `debug:last` and `replay` use. The old implementation
+ * read only the lossy daily text logs (storage/logs/daily), so a request
+ * recorded by `api:test` (which writes traces, never daily lines) was
+ * invisible here — the commands disagreed about the same traffic.
+ * Daily logs are still written for humans, but they are not the stats
+ * source of truth.
+ */
 final class LogStatsCommand implements \Siro\Core\Commands\CommandInterface
 {
     use CommandSupport;
@@ -15,8 +27,6 @@ final class LogStatsCommand implements \Siro\Core\Commands\CommandInterface
     /** @param array<int, string> $args */
     public function run(array $args): int
     {
-        $dailyDir = $this
-            ->basePath . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'logs' . DIRECTORY_SEPARATOR . 'daily';
         $days = 1;
 
         foreach ($args as $arg) {
@@ -26,7 +36,12 @@ final class LogStatsCommand implements \Siro\Core\Commands\CommandInterface
         }
 
         $cutoff = time() - ($days * 86400);
-        $files = glob($dailyDir . DIRECTORY_SEPARATOR . '????-??' . DIRECTORY_SEPARATOR . 'request-*.log') ?: [];
+        $tracesDir = $this->getTracesDir($this->basePath);
+        $files = $this->findRecentTraceFiles($tracesDir, 10000);
+        $files = array_values(array_filter(
+            $files,
+            static fn(string $f): bool => ($mtime = filemtime($f)) !== false && $mtime >= $cutoff
+        ));
 
         $this->write("  \033[1;33mRequest Statistics (last {$days} day(s))\033[0m");
         $this->write('');
@@ -38,30 +53,27 @@ final class LogStatsCommand implements \Siro\Core\Commands\CommandInterface
         $slowCount = 0;
 
         foreach ($files as $file) {
-            if (filemtime($file) < $cutoff) {
+            $data = json_decode((string) file_get_contents($file), true);
+            if (!is_array($data)) {
                 continue;
             }
-
-            $lines = file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-            if ($lines === false) {
-                continue;
+            $totalRequests++;
+            $status = $data['status'] ?? 0;
+            if (is_numeric($status)) {
+                $s = (int) $status;
+                $statusCounts[$s] = ($statusCounts[$s] ?? 0) + 1;
             }
-
-            foreach ($lines as $line) {
-                $totalRequests++;
-                if (preg_match('/\b(\d{3})\b/', $line, $m)) {
-                    $s = (int) $m[1];
-                    $statusCounts[$s] = ($statusCounts[$s] ?? 0) + 1;
-                }
-                if (preg_match('/\b(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\b/', $line, $m)) {
-                    $methodCounts[$m[1]] = ($methodCounts[$m[1]] ?? 0) + 1;
-                }
-                if (preg_match('/([\d.]+)ms/', $line, $m)) {
-                    $ms = (float) $m[1];
-                    $totalTime += $ms;
-                    if ($ms > 100) {
-                        $slowCount++;
-                    }
+            $methodRaw = $data['method'] ?? '';
+            $method = is_string($methodRaw) ? strtoupper($methodRaw) : '';
+            if ($method !== '') {
+                $methodCounts[$method] = ($methodCounts[$method] ?? 0) + 1;
+            }
+            $ms = $data['time_ms'] ?? 0;
+            if (is_numeric($ms)) {
+                $ms = (float) $ms;
+                $totalTime += $ms;
+                if ($ms > 100) {
+                    $slowCount++;
                 }
             }
         }

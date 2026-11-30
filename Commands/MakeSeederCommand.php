@@ -29,6 +29,13 @@ final class MakeSeederCommand implements \Siro\Core\Commands\CommandInterface
             return 1;
         }
 
+        // R1C-N5: validate the RAW name before studly()/normalize
+        // mangling — mangling silently turned '../Evil' into 'Evil'
+        // (exit 0, file written). Safety must not rest on mangling.
+        if (!$this->requireSafeGeneratorName($name, 'Seeder', 'php siro make:seeder UserSeeder')) {
+            return 1;
+        }
+
         $name = preg_replace('/[^a-zA-Z0-9_]+/', '', $name) ?? $name;
         if ($name === '') {
             $this->write('Invalid seeder name.');

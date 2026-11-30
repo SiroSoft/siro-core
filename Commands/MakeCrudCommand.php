@@ -13,8 +13,22 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
     private bool $forceOverwrite = false;
     private bool $withRbac = false;
 
+    /** @var list<string> files skipped because they already exist (F10) */
+    private array $skippedFiles = [];
+
     public function __construct(private readonly string $basePath)
     {
+    }
+
+    /**
+     * Record an already-exists skip (F10). A skip is NOT a failure: the
+     * command still succeeds when the migration and routes were written.
+     */
+    private function recordSkip(string $relativePath): bool
+    {
+        $this->skippedFiles[] = $relativePath;
+        $this->write('Skipped: ' . $relativePath);
+        return true;
     }
 
     protected function confirmOverwrite(string $basePath, string $path): bool
@@ -31,6 +45,13 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
             $this
                 ->write('Usage: php siro make:crud <name> [--seed] [--simple] [--force] [--with-rbac] ' .
                 '[--without-service] [--without-repository]');
+            return 1;
+        }
+
+        // R1C-N5: validate the RAW name before studly()/normalize
+        // mangling — mangling silently turned '../Evil' into 'Evil'
+        // (exit 0, file written). Safety must not rest on mangling.
+        if (!$this->requireSafeGeneratorName($resource, 'CRUD resource', 'php siro make:crud Product')) {
             return 1;
         }
 
@@ -65,6 +86,8 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
         $this->write('');
 
         $ok = true;
+        $migrationOk = false;
+        $routesOk = false;
 
         // 1. Model
         if (!$this->generateModel($model, $table)) {
@@ -74,6 +97,8 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
         // 2. Migration
         if (!$this->generateMigration($table, $model)) {
             $ok = false;
+        } else {
+            $migrationOk = true;
         }
 
         // 3. Repository (skip in simple mode)
@@ -103,6 +128,8 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
         // 7. Routes
         if (!$this->generateRoutes($resource, $controllerClass)) {
             $ok = false;
+        } else {
+            $routesOk = true;
         }
 
         // 8. Feature test
@@ -153,11 +180,30 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('');
             $this->write('  ' . str_repeat('-', 54));
             $this->write('  Need help? → php siro list');
-        } else {
+        } elseif ($migrationOk && $routesOk && $this->skippedFiles !== []) {
+            // F10: partial success — migration + routes landed, only
+            // already-existing files were skipped. That is a success,
+            // with the skipped files listed as a warning.
+            $this->write('');
+            $this->warn('Partial success: migration and routes were written, but some files were skipped (already exist).');
+            foreach ($this->skippedFiles as $skipped) {
+                $this->write('  Skipped: ' . $skipped);
+            }
+            $this->write('  Use --force to overwrite.');
+        } elseif ($this->skippedFiles !== []) {
             $this->write('Some files were skipped (already exist). Use --force to overwrite.');
+        } else {
+            $this->write('CRUD generation failed. See the errors above.');
         }
 
-        return $ok ? 0 : 1;
+        if ($ok) {
+            return 0;
+        }
+        // F10: migration + routes succeeded, only skips otherwise.
+        if ($migrationOk && $routesOk && $this->skippedFiles !== []) {
+            return 0;
+        }
+        return 1;
     }
 
     private function generateModel(string $model, string $table): bool
@@ -167,8 +213,7 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
             '.php';
 
         if (is_file($path) && !$this->confirmOverwrite($this->basePath, $path)) {
-            $this->write('Skipped: app/Models/' . $model . '.php');
-            return false;
+            return $this->recordSkip('app/Models/' . $model . '.php');
         }
 
         if (!is_dir(dirname($path))) {
@@ -280,8 +325,7 @@ PHP);
             $className . '.php';
 
         if (is_file($path) && !$this->confirmOverwrite($this->basePath, $path)) {
-            $this->write('Skipped: database/seeds/' . $className . '.php');
-            return false;
+            return $this->recordSkip('database/seeds/' . $className . '.php');
         }
 
         if (!is_dir(dirname($path))) {
@@ -326,8 +370,7 @@ PHP);
             $class . '.php';
 
         if (is_file($path) && !$this->confirmOverwrite($this->basePath, $path)) {
-            $this->write('Skipped: app/Controllers/' . $class . '.php');
-            return false;
+            return $this->recordSkip('app/Controllers/' . $class . '.php');
         }
 
         if (!is_dir(dirname($path))) {
@@ -507,8 +550,7 @@ PHP;
     ): bool {
         $path = $this->basePath . '/app/Services/' . $serviceName . '.php';
         if (is_file($path) && !$this->confirmOverwrite($this->basePath, $path)) {
-            $this->write('Skipped: app/Services/' . $serviceName . '.php');
-            return false;
+            return $this->recordSkip('app/Services/' . $serviceName . '.php');
         }
         $dir = dirname($path);
         if (!is_dir($dir)) {
@@ -617,8 +659,7 @@ PHP);
     {
         $path = $this->basePath . '/app/Repositories/' . $repoName . '.php';
         if (is_file($path) && !$this->confirmOverwrite($this->basePath, $path)) {
-            $this->write('Skipped: app/Repositories/' . $repoName . '.php');
-            return false;
+            return $this->recordSkip('app/Repositories/' . $repoName . '.php');
         }
         $dir = dirname($path);
         if (!is_dir($dir)) {
@@ -679,8 +720,7 @@ PHP);
             $class . '.php';
 
         if (is_file($path) && !$this->confirmOverwrite($this->basePath, $path)) {
-            $this->write('Skipped: app/Resources/' . $class . '.php');
-            return false;
+            return $this->recordSkip('app/Resources/' . $class . '.php');
         }
 
         if (!is_dir(dirname($path))) {
@@ -785,20 +825,40 @@ PHP);
     private function generateRoutes(string $resource, string $controllerClass): bool
     {
         $resourceLower = strtolower($resource);
-        $routeFile = $this->basePath . DIRECTORY_SEPARATOR . 'routes' . DIRECTORY_SEPARATOR . 'api.php';
+        $routesDir = $this->basePath . DIRECTORY_SEPARATOR . 'routes';
+        $routeFile = $routesDir . DIRECTORY_SEPARATOR . 'api.php';
         $marker = "make:crud {$resource}";
 
+        // M22: create the routes dir (a fresh app has no routes/ yet) and
+        // check every write — the old code wrote into a missing dir, dropped
+        // the failure, and still printed "Updated: routes/api.php".
+        if (is_dir($routeFile)) {
+            $this->error('Could not write routes/api.php: a directory with that name already exists.');
+            return false;
+        }
+        if (!is_dir($routesDir)) {
+            if (!mkdir($routesDir, 0775, true)) {
+                $this->error('Could not create the routes directory: ' . $routesDir);
+                return false;
+            }
+        }
+
         if (!is_file($routeFile)) {
-            file_put_contents($routeFile, "<?php\n\ndeclare(strict_types=1);\n\n");
-            $content = (string) file_get_contents($routeFile);
-        } else {
-            $content = (string) file_get_contents($routeFile);
+            if (file_put_contents($routeFile, "<?php\n\ndeclare(strict_types=1);\n\n") === false) {
+                $this->error('Could not write routes/api.php.');
+                return false;
+            }
+        }
+        $content = file_get_contents($routeFile);
+        if ($content === false) {
+            $this->error('Could not read routes/api.php.');
+            return false;
         }
 
         if (str_contains($content, $marker)) {
             if (!$this->forceOverwrite) {
                 $this->write('Routes already exist for ' . $resource . '. Skipped.');
-                return false;
+                return $this->recordSkip('routes/api.php');
             }
             $content = $this->removeGeneratedRoutesBlock($content, $resource);
         }
@@ -828,7 +888,11 @@ PHP;
             $content = rtrim($content) . "\n" . $routes;
         }
 
-        file_put_contents($routeFile, $content);
+        // M22: only claim success on an actual write.
+        if (file_put_contents($routeFile, $content) === false) {
+            $this->error('Could not write routes/api.php.');
+            return false;
+        }
         $this->write('Updated: routes/api.php');
         return true;
     }
@@ -841,8 +905,7 @@ PHP;
             $className . '.php';
 
         if (is_file($path) && !$this->confirmOverwrite($this->basePath, $path)) {
-            $this->write('Skipped: tests/Feature/' . $className . '.php');
-            return false;
+            return $this->recordSkip('tests/Feature/' . $className . '.php');
         }
 
         $dir = dirname($path);
