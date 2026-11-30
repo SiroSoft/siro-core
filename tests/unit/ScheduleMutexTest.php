@@ -88,10 +88,14 @@ final class ScheduleMutexTest extends TestCase
 
     // (b) Paired simultaneous runs of an overlapping closure task do not
     // both execute. The two runners share a Cache decorator that barriers
-    // inside has(): neither process may observe the lock state until BOTH
-    // have checked it. That forces the exact TOCTOU interleaving — both
-    // observe "unlocked" before either marks — so on the base code both
-    // execute (2 lines), while atomic acquisition lets exactly one through.
+    // inside remember() (the path markRun() actually takes): neither
+    // process may store its token until BOTH have entered remember().
+    // That forces the exact TOCTOU interleaving — both observe "unlocked"
+    // before either marks — so on the base code both execute (2 lines),
+    // while atomic acquisition lets exactly one through. (Post-N3 the
+    // mutex is released after the run, so without the barrier a late
+    // loser arriving after the winner released would legitimately run
+    // too — the barrier is what makes this a simultaneity test.)
     public function testPairedSimultaneousRunsExecuteClosureOnlyOnce(): void
     {
         $marker = $this->tmp . '/runs.txt';
@@ -280,15 +284,36 @@ final class ScheduleMutexTest extends TestCase
                 public function requestStatus(): array { return $this->inner->requestStatus(); }
                 public function get(string $key): mixed { return $this->inner->get($key); }
                 public function set(string $key, mixed $value, int $ttl = 60): bool { return $this->inner->set($key, $value, $ttl); }
-                public function remember(string $key, int $ttl, callable $callback): mixed { return $this->inner->remember($key, $ttl, $callback); }
+                public function remember(string $key, int $ttl, callable $callback): mixed
+                {
+                    // Barrier on the path markRun() actually takes (acquireMutex()
+                    // -> Cache::remember()). Both runners must have ENTERED
+                    // remember() before either stores its token, so the loser
+                    // cannot arrive after the winner has already run and
+                    // released the mutex (post-N3 the mutex is released in
+                    // `finally`, so a late arrival legitimately wins and runs
+                    // — that is de-overlap, not a TOCTOU failure). Without
+                    // this barrier the test only passed because the mutex was
+                    // never released: any arrival order gave one line.
+                    $this->arriveAndWait($this->base . '/barrier-remember.count');
+                    return $this->inner->remember($key, $ttl, $callback);
+                }
                 public function forget(string $key): bool { return $this->inner->forget($key); }
                 public function has(string $key): bool
                 {
                     // Evaluate FIRST, then barrier: both runners must have
                     // observed the (unlocked) state before either returns,
                     // so neither can mark before the other has checked.
+                    // (No current acquire path calls has() — markRun() goes
+                    // through remember() — so the remember() barrier above
+                    // is the one that enforces simultaneity; this one is
+                    // kept for any future has()-based check.)
                     $result = $this->inner->has($key);
-                    $counter = $this->base . '/barrier.count';
+                    $this->arriveAndWait($this->base . '/barrier.count');
+                    return $result;
+                }
+                private function arriveAndWait(string $counter): void
+                {
                     $fp = fopen($counter, 'c+');
                     if ($fp !== false) {
                         flock($fp, LOCK_EX);
@@ -307,7 +332,6 @@ final class ScheduleMutexTest extends TestCase
                         }
                         usleep(5000);
                     }
-                    return $result;
                 }
                 public function flush(string $prefix = ''): int { return $this->inner->flush($prefix); }
                 public function flushQueryBuilderTable(string $table): int { return $this->inner->flushQueryBuilderTable($table); }

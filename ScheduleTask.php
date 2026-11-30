@@ -160,10 +160,15 @@ final class ScheduleTask
      * wins. There is no separate isLocked() check before marking —
      * that check-then-mark gap is the M17 TOCTOU.
      *
-     * The mutex is NOT released when the task finishes (it lives for
-     * $expires, as before); releasing it is follow-up work (audit N3).
-     * The $expires value keeps its existing interpretation (passed
-     * straight through to Cache::remember() as before).
+     * The mutex IS released when the task finishes: Schedule::run()
+     * calls unlock() in a `finally` block after the task runs (audit
+     * N3), so withoutOverlapping() is true de-overlap, not a throttle.
+     * $expires (the TTL) remains only as a crash safety net for a
+     * process that dies mid-run without releasing; it keeps its
+     * existing interpretation (passed straight through to
+     * Cache::remember() as before). Note the behaviour change from
+     * v1.6.1, where the mutex lived for the full TTL after every run:
+     * an everyMinute task could then run at most once per TTL.
      */
     public function withoutOverlapping(int $expires = 1440): self
     {
