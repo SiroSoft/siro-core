@@ -450,7 +450,9 @@ final class AiAgentTest extends TestCase
         $this->assertSame('function', $wire['type']);
         $this->assertSame('read_time', $wire['function']['name']);
         $this->assertIsString($wire['function']['arguments']);
-        $this->assertSame('[]', $wire['function']['arguments']);
+        // Audit #3 C7: empty arguments encode as a JSON object ("{}"),
+        // never a JSON array ("[]") — strict vendors reject the latter.
+        $this->assertSame('{}', $wire['function']['arguments']);
         // Tool-result message still carries the call id.
         $toolMessage = $round2[2];
         $this->assertSame('tool', $toolMessage['role']);
