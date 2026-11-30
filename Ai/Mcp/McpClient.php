@@ -199,6 +199,21 @@ final class McpClient
             'params' => $params,
         ]);
         $data = $this->requireOk($response, $method);
+        // JSON-RPC 2.0 response validation (M9): a response that is
+        // not `jsonrpc: "2.0"`, or whose `id` does not match the
+        // request, is not an answer to this call — accept it and a
+        // stale/misrouted reply (or a confused-deputy server) would
+        // be treated as success.
+        if (($data['jsonrpc'] ?? null) !== '2.0') {
+            throw new AiException(
+                'MCP ' . $method . ' failed: response has invalid or missing jsonrpc version.'
+            );
+        }
+        if (($data['id'] ?? null) !== $id) {
+            throw new AiException(
+                'MCP ' . $method . ' failed: response id does not match the request id.'
+            );
+        }
         $error = $data['error'] ?? null;
         if (is_array($error)) {
             $message = is_string($error['message'] ?? null) && $error['message'] !== '' ?
@@ -211,6 +226,24 @@ final class McpClient
         $result = $data['result'] ?? null;
         if (!is_array($result)) {
             throw new AiException('MCP ' . $method . ' failed: response has no result object.');
+        }
+        // A tool result with isError:true is a failed tool call, not
+        // a success — surface the tool's own message when present.
+        if (($result['isError'] ?? null) === true) {
+            $detail = '';
+            $content = $result['content'] ?? null;
+            if (is_array($content)) {
+                foreach ($content as $part) {
+                    if (is_array($part) && isset($part['text']) && is_string($part['text']) && $part['text'] !== '') {
+                        $detail = $part['text'];
+                        break;
+                    }
+                }
+            }
+            throw new AiException(
+                'MCP ' . $method . ' failed: tool reported an error'
+                . ($detail !== '' ? ': ' . $detail : '.')
+            );
         }
         /** @var array<string, mixed> $result */
         return $result;

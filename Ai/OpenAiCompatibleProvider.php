@@ -129,6 +129,14 @@ final class OpenAiCompatibleProvider extends AbstractProvider
             if ($argumentsRaw === null || $argumentsRaw === '') {
                 $arguments = [];
             } elseif (is_array($argumentsRaw)) {
+                // Already-decoded array form: a JSON list is not a
+                // tool-arguments object — reject it (M5). An empty
+                // list ([]) is the empty object, as elsewhere.
+                if (array_is_list($argumentsRaw) && $argumentsRaw !== []) {
+                    throw new AiException(
+                        "openai: tool call arguments for tool '{$name}' must be a JSON object, got a list."
+                    );
+                }
                 /** @var array<string, mixed> $argumentsRaw */
                 $arguments = $argumentsRaw;
             } elseif (is_string($argumentsRaw)) {
@@ -137,6 +145,11 @@ final class OpenAiCompatibleProvider extends AbstractProvider
                     throw new AiException(
                         "openai: tool call arguments for tool '{$name}' are not valid JSON: "
                         . json_last_error_msg() . '.'
+                    );
+                }
+                if (array_is_list($decoded) && $decoded !== []) {
+                    throw new AiException(
+                        "openai: tool call arguments for tool '{$name}' must be a JSON object, got a list."
                     );
                 }
                 /** @var array<string, mixed> $decoded */
@@ -148,7 +161,10 @@ final class OpenAiCompatibleProvider extends AbstractProvider
             }
             $id = $entry['id'] ?? null;
             $calls[] = [
-                'id' => is_string($id) && $id !== '' ? $id : '',
+                // A missing or empty-string id is normalised to a
+                // generated unique id (R3B-N12) — "" must never reach
+                // the Agent, or two calls in one round collide.
+                'id' => is_string($id) && $id !== '' ? $id : ToolCallId::generate(),
                 'name' => $name,
                 'arguments' => $arguments,
             ];
@@ -169,7 +185,9 @@ final class OpenAiCompatibleProvider extends AbstractProvider
         }
 
         $response = $this->request('POST', $this->baseUrl . '/embeddings', [
-            'model' => $this->model,
+            // Embeddings use the configured embedding model when one
+            // is set (M28); the chat model is only the fallback.
+            'model' => $this->embeddingModel(),
             'input' => $texts,
         ], [
             'Authorization' => 'Bearer ' . $this->apiKey,
@@ -188,7 +206,9 @@ final class OpenAiCompatibleProvider extends AbstractProvider
             }
             /** @var list<float> $vector */
             $vector = array_map(
-                static fn (mixed $value): float => is_numeric($value) ? (float) $value : 0.0,
+                static fn (mixed $value): float => is_numeric($value)
+                    ? (float) $value
+                    : throw new AiException('openai: embeddings response contains a non-numeric value.'),
                 $row['embedding']
             );
             $vectors[] = $vector;
@@ -196,7 +216,7 @@ final class OpenAiCompatibleProvider extends AbstractProvider
         $this->requireEmbeddingCount($vectors, count($texts));
 
         $usage = $data['usage'] ?? [];
-        $model = isset($data['model']) && is_string($data['model']) ? $data['model'] : $this->model;
+        $model = isset($data['model']) && is_string($data['model']) ? $data['model'] : $this->embeddingModel();
 
         return [
             'embeddings' => $vectors,

@@ -8,6 +8,11 @@
  *
  * Routes:
  *   POST /stream — 200, SSE deltas spelling "Hello world", then [DONE].
+ *   POST /stream-usage — 200, same deltas plus a final chunk carrying
+ *     OpenAI-style usage {prompt_tokens: 7, completion_tokens: 3,
+ *     total_tokens: 10}.
+ *   POST /stream-error — 200, an `event: error` with message
+ *     "upstream exploded", then [DONE].
  *   GET  /error  — 500, body "boom".
  *   anything else — 404.
  */
@@ -21,6 +26,26 @@ if ($path === '/stream') {
     header('Cache-Control: no-cache');
     echo "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n";
     echo "data: {\"choices\":[{\"delta\":{\"content\":\"world\"}}]}\n\n";
+    echo "data: [DONE]\n\n";
+    flush();
+    return;
+}
+
+if ($path === '/stream-usage') {
+    header('Content-Type: text/event-stream');
+    header('Cache-Control: no-cache');
+    echo "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n";
+    echo "data: {\"choices\":[{\"delta\":{\"content\":\"world\"}}]}\n\n";
+    echo "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}\n\n";
+    echo "data: [DONE]\n\n";
+    flush();
+    return;
+}
+
+if ($path === '/stream-error') {
+    header('Content-Type: text/event-stream');
+    header('Cache-Control: no-cache');
+    echo "event: error\ndata: {\"error\":{\"message\":\"upstream exploded\"}}\n\n";
     echo "data: [DONE]\n\n";
     flush();
     return;
