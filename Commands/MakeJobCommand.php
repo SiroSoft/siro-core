@@ -38,6 +38,11 @@ final class MakeJobCommand implements \Siro\Core\Commands\CommandInterface
             $className .= 'Job';
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($className, 'Job', 'php siro make:job SendWelcomeEmail')) {
+            return 1;
+        }
+
         $jobsDir = $this->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Jobs';
         if (!is_dir($jobsDir)) {
             mkdir($jobsDir, 0775, true);

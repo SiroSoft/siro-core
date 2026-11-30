@@ -38,6 +38,11 @@ final class MakeMailCommand implements \Siro\Core\Commands\CommandInterface
             $className .= 'Mail';
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($className, 'Mail', 'php siro make:mail WelcomeMail')) {
+            return 1;
+        }
+
         $mailDir = $this->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Mails';
         if (!is_dir($mailDir)) {
             mkdir($mailDir, 0775, true);

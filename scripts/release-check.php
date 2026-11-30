@@ -2,19 +2,27 @@
 
 declare(strict_types=1);
 
-// Composer resolution (audit #2 R3C-N9).
+// Composer resolution (audit #2 R3C-N9, hardened in audit #3 R1C-C2).
+// See scripts/release-check-composer.php for the resolver itself.
 //
 // The Composer audit step used to run bare `composer`, which fails with
 // exit 127 in non-interactive shells where `composer` is not on PATH.
-// Resolve it with this fallback chain instead (first usable candidate wins):
-//   1. `composer` found on PATH.
-//   2. The `COMPOSER` environment variable, when set (a path to the
-//      composer binary/phar, or a bare name resolved from PATH).
+// Resolve it with this fallback chain instead (first VERIFIED candidate wins):
+//   1. The `COMPOSER` environment variable, when set (a path to the
+//      composer binary/phar, or a bare name resolved from PATH). An
+//      explicit $COMPOSER is honoured or fails loudly: a missing,
+//      unusable or unverifiable value aborts resolution with a clear
+//      error instead of silently falling through to another composer.
+//   2. `composer` found on PATH.
 //   3. `~/workspace/bin/composer` — the workspace composer shim.
 //   4. `~/.local/bin/composer` — a per-user Composer install.
-//   5. `bin/composer` found by walking up from the repository root — the
-//      same workspace shim as (3), for shells where HOME is unset
-//      (e.g. `env -i`), so `~` cannot be expanded.
+//   5. `bin/composer` found by walking up from the repository root —
+//      but never past the repository boundary (the walk stops at the
+//      first directory containing a `composer.json` or `.git`), so a
+//      parent directory's `bin/composer` can never hijack the gate.
+// Every candidate must pass a `--version` check (exit 0 plus a
+// `Composer version X.Y` line) before it is trusted; a stub executable
+// that merely exits 0 is rejected.
 // A `.phar` candidate without the executable bit is run through the same
 // PHP interpreter that runs this script (PHP_BINARY).
 // Composer itself also needs HOME (or COMPOSER_HOME) to run; when the audit
@@ -34,146 +42,7 @@ $withProdDoctor = in_array('--with-prod-doctor', $argv ?? [], true);
 // runs the check itself (e.g. php8.4 on a host where `php` is 8.3).
 $php = escapeshellarg(PHP_BINARY);
 
-function releaseCheckHomeDir(): string
-{
-    $home = getenv('HOME');
-    if (is_string($home) && $home !== '') {
-        return $home;
-    }
-    $home = $_SERVER['HOME'] ?? '';
-    if (is_string($home) && $home !== '') {
-        return $home;
-    }
-    // Last resort only: the passwd entry can disagree with $HOME on hosts
-    // where the process runs as a different uid than the workspace owner.
-    if (function_exists('posix_getpwuid') && function_exists('posix_getuid')) {
-        $pw = posix_getpwuid(posix_getuid());
-        if (is_array($pw) && !empty($pw['dir'])) {
-            return (string) $pw['dir'];
-        }
-    }
-    return '';
-}
-
-function releaseCheckExpandHome(string $path, string $home): string
-{
-    if ($home === '') {
-        return $path;
-    }
-    if ($path === '~') {
-        return $home;
-    }
-    if (str_starts_with($path, '~/')) {
-        return $home . substr($path, 1);
-    }
-    return $path;
-}
-
-function releaseCheckFindOnPath(string $name): ?string
-{
-    $path = getenv('PATH');
-    if (!is_string($path) || $path === '') {
-        return null;
-    }
-    foreach (explode(PATH_SEPARATOR, $path) as $dir) {
-        if ($dir === '') {
-            continue;
-        }
-        $candidate = rtrim($dir, '/') . '/' . $name;
-        if (is_file($candidate) && is_executable($candidate)) {
-            return $candidate;
-        }
-    }
-    return null;
-}
-
-function releaseCheckComposerCommand(string $candidate): string
-{
-    if (str_ends_with($candidate, '.phar') && is_file($candidate) && !is_executable($candidate)) {
-        return escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($candidate);
-    }
-    return escapeshellarg($candidate);
-}
-
-/**
- * Resolve composer via the fallback chain documented at the top of this file.
- *
- * @return array{command: ?string, source: string, checked: string[]}
- *   `command` is the escaped shell command for the resolved composer, or
- *   null when nothing was usable; `source` describes where it came from
- *   (or is empty when unresolved); `checked` lists every location tried.
- */
-function releaseCheckResolveComposer(string $repoRoot): array
-{
-    $checked = [];
-
-    $checked[] = 'composer on PATH';
-    $onPath = releaseCheckFindOnPath('composer');
-    if ($onPath !== null) {
-        return [
-            'command' => releaseCheckComposerCommand($onPath),
-            'source' => "composer on PATH ({$onPath})",
-            'checked' => $checked,
-        ];
-    }
-
-    $envComposer = getenv('COMPOSER');
-    if (is_string($envComposer) && trim($envComposer) !== '') {
-        $envComposer = trim($envComposer);
-        $checked[] = "\$COMPOSER={$envComposer}";
-        $candidate = str_contains($envComposer, '/')
-            ? releaseCheckExpandHome($envComposer, releaseCheckHomeDir())
-            : releaseCheckFindOnPath($envComposer);
-        if (is_string($candidate) && is_file($candidate)
-            && (is_executable($candidate) || str_ends_with($candidate, '.phar'))) {
-            return [
-                'command' => releaseCheckComposerCommand($candidate),
-                'source' => "\$COMPOSER ({$candidate})",
-                'checked' => $checked,
-            ];
-        }
-        // An explicit $COMPOSER that points nowhere is not fatal on its
-        // own: keep looking at the documented fallbacks, and report it
-        // in the error message if nothing else resolves either.
-    }
-
-    $home = releaseCheckHomeDir();
-    foreach (['~/workspace/bin/composer', '~/.local/bin/composer'] as $relative) {
-        $candidate = releaseCheckExpandHome($relative, $home);
-        $checked[] = $candidate;
-        if (is_file($candidate)
-            && (is_executable($candidate) || str_ends_with($candidate, '.phar'))) {
-            return [
-                'command' => releaseCheckComposerCommand($candidate),
-                'source' => $candidate,
-                'checked' => $checked,
-            ];
-        }
-    }
-
-    // Walk up from the repository root: the workspace shim lives at
-    // <workspace>/bin/composer, and this finds it even when HOME is unset.
-    $dir = $repoRoot;
-    while (true) {
-        $candidate = ($dir === '/' ? '' : $dir) . '/bin/composer';
-        $checked[] = $candidate;
-        if (is_file($candidate)
-            && (is_executable($candidate) || str_ends_with($candidate, '.phar'))) {
-            return [
-                'command' => releaseCheckComposerCommand($candidate),
-                'source' => $candidate . ' (found by walking up from the repository root)',
-                'checked' => $checked,
-            ];
-        }
-        $parent = dirname($dir);
-        if ($parent === $dir) {
-            break;
-        }
-        $dir = $parent;
-    }
-
-    return ['command' => null, 'source' => '', 'checked' => $checked];
-}
+require_once __DIR__ . '/release-check-composer.php';
 
 $repoRoot = dirname(__DIR__);
 $composer = releaseCheckResolveComposer($repoRoot);
@@ -257,7 +126,14 @@ foreach ($steps as $step) {
     fwrite(STDOUT, "\n==> {$step['name']}\n");
 
     if (($step['composer'] ?? false) && $composerMissing) {
-        fwrite(STDERR, "[FAIL] Composer audit: `composer` not found.\n");
+        // An explicit $COMPOSER that is unusable fails loudly (audit #3
+        // R1C-C2) instead of being silently overridden; the plain
+        // not-found message below is only for "nothing resolved at all".
+        if (($composer['error'] ?? null) !== null && $composer['error'] !== '') {
+            fwrite(STDERR, "[FAIL] Composer audit: {$composer['error']}.\n");
+        } else {
+            fwrite(STDERR, "[FAIL] Composer audit: `composer` not found.\n");
+        }
         fwrite(STDERR, "Checked:\n  - " . implode("\n  - ", $composer['checked']) . "\n");
         fwrite(
             STDERR,
@@ -271,6 +147,13 @@ foreach ($steps as $step) {
 
     if (($step['composer'] ?? false) && $composer['source'] !== '') {
         fwrite(STDOUT, "(using {$composer['source']})\n");
+        if (($composer['rejected'] ?? []) !== []) {
+            fwrite(
+                STDOUT,
+                '(note: rejected candidate(s) that failed the --version check: '
+                . implode(', ', $composer['rejected']) . ")\n"
+            );
+        }
         // Composer needs HOME (or COMPOSER_HOME) to run; a bare `env -i`
         // shell provides neither. Supply the resolved home dir to the child
         // process so the audit can run instead of failing inside Composer.

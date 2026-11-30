@@ -36,6 +36,12 @@ final class MakeModelCommand implements \Siro\Core\Commands\CommandInterface
             return 1;
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP
+        // (e.g. `make:model 123` produced `final class 123` yet exited 0).
+        if (!$this->requireValidClassName($name, 'Model', 'php siro make:model User')) {
+            return 1;
+        }
+
         $modelPath = $this
             ->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Models' . DIRECTORY_SEPARATOR . $name .
             '.php';

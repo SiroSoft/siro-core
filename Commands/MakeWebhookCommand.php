@@ -37,6 +37,11 @@ final class MakeWebhookCommand implements \Siro\Core\Commands\CommandInterface
             $class .= $suffix;
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($class, 'Webhook', 'php siro make:webhook OrderCreated')) {
+            return 1;
+        }
+
         $path = $this
             ->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Webhooks' . DIRECTORY_SEPARATOR . $class .
             '.php';

@@ -26,6 +26,11 @@ final class MakeRepositoryCommand implements \Siro\Core\Commands\CommandInterfac
             $class .= 'Repository';
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($class, 'Repository', 'php siro make:repository UserRepository')) {
+            return 1;
+        }
+
         $path = $this->basePath . '/app/Repositories/' . $class . '.php';
         if (is_file($path) && !$this->confirmOverwrite($this->basePath, $path)) {
             return 1;

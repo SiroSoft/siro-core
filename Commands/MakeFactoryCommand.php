@@ -25,6 +25,11 @@ final class MakeFactoryCommand implements \Siro\Core\Commands\CommandInterface
         if (str_ends_with($name, 'Factory')) {
             $name = substr($name, 0, -7);
         }
+
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($name . 'Factory', 'Factory', 'php siro make:factory User')) {
+            return 1;
+        }
         $dir = $this->basePath . DIRECTORY_SEPARATOR . 'database' . DIRECTORY_SEPARATOR . 'factories';
 
         if (!is_dir($dir)) {

@@ -53,6 +53,11 @@ final class MakeToolCommand implements \Siro\Core\Commands\CommandInterface
             $className .= 'Tool';
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($className, 'Tool', 'php siro make:tool WeatherTool')) {
+            return 1;
+        }
+
         $base = (string) preg_replace('/Tool$/', '', $className);
         $snake = (string) preg_replace('/(?<!^)[A-Z]/', '_$0', $base);
         $toolName = strtolower($snake);

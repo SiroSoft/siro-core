@@ -41,6 +41,13 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
         $this->withRbac = $withRbac;
         $model = ucfirst($this->studly($this->singular($resource)));
         $classBase = $model;
+
+        // Audit #3 R1C-C7: the model/controller/resource/service/repository
+        // class names all derive from $model — reject names that would emit
+        // unparseable PHP before generating anything.
+        if (!$this->requireValidClassName($model, 'Model', 'php siro make:crud Product')) {
+            return 1;
+        }
         $controllerClass = $model . 'Controller';
         $resourceClass = $model . 'Resource';
         $table = $this->plural(strtolower($resource));

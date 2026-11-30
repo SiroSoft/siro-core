@@ -27,6 +27,11 @@ final class MakeMiddlewareCommand implements \Siro\Core\Commands\CommandInterfac
             $class .= $suffix;
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($class, 'Middleware', 'php siro make:middleware LogMiddleware')) {
+            return 1;
+        }
+
         $path = $this
             ->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Middleware' . DIRECTORY_SEPARATOR .
             $class . '.php';

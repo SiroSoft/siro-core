@@ -27,6 +27,11 @@ final class MakeObserverCommand implements \Siro\Core\Commands\CommandInterface
             $class .= $suffix;
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($class, 'Observer', 'php siro make:observer ProductObserver')) {
+            return 1;
+        }
+
         $path = $this
             ->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Observers' . DIRECTORY_SEPARATOR .
             $class . '.php';

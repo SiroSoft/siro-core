@@ -16,6 +16,58 @@ trait CommandSupport
 {
     private static ?bool $supportsColor = null;
 
+    /**
+     * PHP words that cannot be used as a class name (case-insensitive).
+     * Verified empirically with `php -l` on PHP 8.4.28: every word here makes
+     * `final class <Word> {}` a parse error. `enum` is deliberately absent:
+     * `final class Enum {}` lints clean on this PHP version.
+     *
+     * @var array<int, string>
+     */
+    private const RESERVED_PHP_CLASS_NAMES = [
+        '__halt_compiler', 'abstract', 'and', 'array', 'as', 'break', 'callable', 'case', 'catch', 'class',
+        'clone', 'const', 'continue', 'declare', 'default', 'die', 'do', 'echo', 'else', 'elseif', 'empty',
+        'enddeclare', 'endfor', 'endforeach', 'endif', 'endswitch', 'endwhile', 'eval', 'exit', 'extends',
+        'final', 'finally', 'fn', 'for', 'foreach', 'function', 'global', 'goto', 'if', 'implements',
+        'include', 'include_once', 'instanceof', 'insteadof', 'interface', 'isset', 'list', 'match',
+        'namespace', 'never', 'new', 'or', 'print', 'private', 'protected', 'public', 'readonly',
+        'require', 'require_once', 'return', 'static', 'switch', 'throw', 'trait', 'try', 'unset', 'use',
+        'var', 'while', 'xor', 'yield', 'int', 'float', 'bool', 'string', 'true', 'false', 'null', 'void',
+        'iterable', 'object', 'mixed', 'parent', 'self',
+    ];
+
+    /**
+     * Validate a generated class name before a `make:*` generator writes it.
+     *
+     * Audit #3 R1C-C7: digit-leading names (`make:model 123` / `9lives`) were
+     * accepted and produced unparseable PHP (`final class 123`) while the
+     * command still reported success. Every generator must call this on the
+     * FINAL class name (after any suffix is appended) before writing a file.
+     *
+     * @return bool true when the name is usable; false after printing a clear
+     *   error (the caller must then return 1 without writing anything).
+     */
+    protected function requireValidClassName(string $className, string $kind, string $example): bool
+    {
+        if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $className) !== 1) {
+            $this->write(
+                "Invalid {$kind} name '{$className}': a class name must start with a letter or underscore"
+                . ' and contain only letters, digits and underscores.'
+            );
+            $this->write("  Example: {$example}");
+            return false;
+        }
+        if (in_array(strtolower($className), self::RESERVED_PHP_CLASS_NAMES, true)) {
+            $this->write(
+                "Invalid {$kind} name '{$className}': '{$className}' is a reserved PHP word"
+                . ' and cannot be used as a class name.'
+            );
+            $this->write("  Example: {$example}");
+            return false;
+        }
+        return true;
+    }
+
     private function hasColor(): bool
     {
         if (self::$supportsColor !== null) {
