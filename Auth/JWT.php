@@ -386,6 +386,13 @@ final class JWT
     /**
      * Rotate to a new secret, effective in this process immediately.
      *
+     * The new secret is validated FIRST, with the same strength rule
+     * {@see isWeakSecret()} enforces for the current and previous
+     * secrets (≥ 32 characters, no placeholder): a weak secret throws
+     * before any state is mutated, so a bad rotation can no longer
+     * bump the version and brick JWT entirely — old tokens stay valid
+     * and the old secret keeps signing (audit #3 R1B C5).
+     *
      * The previous implementation only called `putenv()`, but `Env::get()`
      * checks `$_ENV` first, so the rotation was a silent in-process no-op:
      * the old secret kept signing/verifying and new-secret tokens were
@@ -396,13 +403,14 @@ final class JWT
      * `JWT_SECRET`/`JWT_KEY_VERSION` — the previous secret is an
      * in-process grace value; for cross-process grace, set
      * `JWT_PREVIOUS_SECRET` in the environment of the next process.
-     *
-     * The new secret is not validated here — `secret()` enforces the
-     * strength rules (≥ 32 characters, no placeholder) when the secret is
-     * next used to sign or verify, exactly as before.
      */
     public static function rotateKey(string $newSecret, string $envPath = ''): void
     {
+        if (self::isWeakSecret($newSecret)) {
+            throw new RuntimeException(
+                'Cannot rotate JWT key: new secret is too weak. Use at least 32 characters.'
+            );
+        }
         $oldSecret = (string) Env::get('JWT_SECRET', '');
         $newVersion = (int) self::getKeyVersion() + 1;
         putenv("JWT_KEY_VERSION={$newVersion}");

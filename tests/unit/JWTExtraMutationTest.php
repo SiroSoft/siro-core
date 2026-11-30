@@ -120,10 +120,12 @@ final class JWTExtraMutationTest extends TestCase
     {
         file_put_contents($this->envPath, "JWT_SECRET=old_super_long_secret_12345678\nJWT_KEY_VERSION=5\n");
         JWT::setKeyVersion('5');
-        JWT::rotateKey('new_super_long_secret_12345678', $this->envPath);
+        // Audit #3 C5: rotateKey() now rejects < 32-char secrets, so
+        // this rotation-mechanics test uses a strong secret.
+        JWT::rotateKey('new_super_long_secret_1234567890', $this->envPath);
         $content = file_get_contents($this->envPath);
         $this->assertStringNotContainsString('old_super_long_secret', $content);
-        $this->assertStringContainsString('new_super_long_secret_12345678', $content);
+        $this->assertStringContainsString('new_super_long_secret_1234567890', $content);
         $this->assertStringContainsString('JWT_KEY_VERSION=6', $content);
     }
 

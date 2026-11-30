@@ -23,10 +23,18 @@ final class DocsHighAudit2Test extends TestCase
 {
     private string $basePath;
     private string $logDir;
-    private string $origJwtSecret = '';
-    private string $origJwtKeyVersion = '';
-    private string $origJwtPreviousSecret = '';
-    private string $origJwtAlgorithm = '';
+    /**
+     * Original JWT env values, saved in setUp(). `null` means the
+     * variable was UNSET — tearDown() must unset it again, never
+     * restore it as an empty string: writing `$_ENV['JWT_ALGORITHM']`
+     * `= ''` poisoned every later JWT test in the same process
+     * (`Env::get()` checks `$_ENV` first, so `JWT::algorithm()`
+     * returned `''` instead of the `HS256` default — audit #3 R1B C6).
+     */
+    private ?string $origJwtSecret = null;
+    private ?string $origJwtKeyVersion = null;
+    private ?string $origJwtPreviousSecret = null;
+    private ?string $origJwtAlgorithm = null;
 
     protected function setUp(): void
     {
@@ -38,10 +46,34 @@ final class DocsHighAudit2Test extends TestCase
         putenv('LOG_LEVEL=debug');
         Logger::boot($this->basePath);
 
-        $this->origJwtSecret = (string) getenv('JWT_SECRET');
-        $this->origJwtKeyVersion = (string) getenv('JWT_KEY_VERSION');
-        $this->origJwtPreviousSecret = (string) getenv('JWT_PREVIOUS_SECRET');
-        $this->origJwtAlgorithm = (string) getenv('JWT_ALGORITHM');
+        $this->origJwtSecret = self::origEnvValue('JWT_SECRET');
+        $this->origJwtKeyVersion = self::origEnvValue('JWT_KEY_VERSION');
+        $this->origJwtPreviousSecret = self::origEnvValue('JWT_PREVIOUS_SECRET');
+        $this->origJwtAlgorithm = self::origEnvValue('JWT_ALGORITHM');
+    }
+
+    /** Read an env var's current value, or null when it is unset. */
+    private static function origEnvValue(string $key): ?string
+    {
+        if (array_key_exists($key, $_ENV)) {
+            $value = $_ENV[$key];
+            return is_scalar($value) ? (string) $value : null;
+        }
+        $value = getenv($key);
+        return $value === false ? null : $value;
+    }
+
+    /** Restore an env var to its saved value, unsetting it when it was unset. */
+    private static function restoreEnvValue(string $key, ?string $value): void
+    {
+        if ($value === null) {
+            unset($_ENV[$key], $_SERVER[$key]);
+            putenv($key);
+            return;
+        }
+        $_ENV[$key] = $value;
+        $_SERVER[$key] = $value;
+        putenv($key . '=' . $value);
     }
 
     protected function tearDown(): void
@@ -51,16 +83,12 @@ final class DocsHighAudit2Test extends TestCase
         putenv('LOG_RETENTION_DAYS');
         putenv('LOG_LEVEL');
 
-        $_ENV['JWT_SECRET'] = $this->origJwtSecret;
-        putenv('JWT_SECRET=' . $this->origJwtSecret);
-        $_ENV['JWT_KEY_VERSION'] = $this->origJwtKeyVersion;
-        putenv('JWT_KEY_VERSION=' . $this->origJwtKeyVersion);
-        $_ENV['JWT_PREVIOUS_SECRET'] = $this->origJwtPreviousSecret;
-        putenv('JWT_PREVIOUS_SECRET=' . $this->origJwtPreviousSecret);
-        $_ENV['JWT_ALGORITHM'] = $this->origJwtAlgorithm;
-        putenv('JWT_ALGORITHM=' . $this->origJwtAlgorithm);
+        self::restoreEnvValue('JWT_SECRET', $this->origJwtSecret);
+        self::restoreEnvValue('JWT_KEY_VERSION', $this->origJwtKeyVersion);
+        self::restoreEnvValue('JWT_PREVIOUS_SECRET', $this->origJwtPreviousSecret);
+        self::restoreEnvValue('JWT_ALGORITHM', $this->origJwtAlgorithm);
         JWT::reset();
-        JWT::setKeyVersion($this->origJwtKeyVersion !== '' ? $this->origJwtKeyVersion : '1');
+        JWT::setKeyVersion($this->origJwtKeyVersion ?? '1');
         Session::setInstance(null);
         unset($_COOKIE['siro_session']);
         parent::tearDown();
@@ -226,21 +254,32 @@ final class DocsHighAudit2Test extends TestCase
         $this->assertSame(42, JWT::decode($oldToken)['sub']);
     }
 
-    public function testRotateKeyWithWeakNewSecretStillEnforcedAtUse(): void
+    public function testRotateKeyRejectsWeakNewSecretWithoutMutatingState(): void
     {
-        // rotateKey() itself does not validate the new secret (out of scope
-        // for D-04; existing rotation-mechanics tests use < 32-char
-        // secrets). The strength rule is enforced by JWT::secret() when
-        // the secret is next used to sign or verify.
+        // Audit #3 R1B C5: rotateKey() validates the new secret with
+        // the same strength rule as JWT::secret() (≥ 32 chars, no
+        // placeholder) BEFORE mutating anything. Previously it
+        // accepted 'short', bumped the version to 2, and bricked JWT
+        // entirely — old and new tokens alike were then rejected by
+        // JWT::secret() as too weak.
         $old = 'd04_old_secret_32_chars_long_for_test!';
         $this->setJwtEnv($old, '1');
+        $oldToken = JWT::encodeAccess(42, 1);
 
-        JWT::rotateKey('short');
-        $this->assertSame('2', JWT::getKeyVersion());
-
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('too weak');
-        JWT::encodeAccess(42, 1);
+        foreach (['short', 'tiny', 'change_this_please_set_a_secret'] as $weak) {
+            try {
+                JWT::rotateKey($weak);
+                $this->fail("rotateKey('{$weak}') must throw");
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('too weak', $e->getMessage());
+            }
+            // No state moved: version still 1, old secret still in
+            // force, old tokens still verify, new tokens still mint.
+            $this->assertSame('1', JWT::getKeyVersion());
+            $this->assertSame($old, Env::get('JWT_SECRET'));
+            $this->assertSame(42, JWT::decode($oldToken)['sub']);
+            $this->assertSame(43, JWT::decode(JWT::encodeAccess(43, 1))['sub']);
+        }
     }
 
     public function testWeakPreviousSecretIsNotTrusted(): void
