@@ -33,7 +33,11 @@ interface LlmProvider
     /**
      * Run one chat turn.
      *
-     * @param list<array{role: string, content: string}> $messages
+     * @param list<array{role: string, content: string|list<array<string, mixed>>}> $messages
+     *   Content is usually a string; the Agent may pass a list of content
+     *   blocks/parts instead for native providers (Anthropic
+     *   `tool_use`/`tool_result` blocks, Gemini
+     *   `functionCall`/`functionResponse` parts) — see Agent.
      * @param array<string, mixed> $options e.g. ['temperature' => 0.7, 'max_tokens' => 1024]
      *   plus optional 'tools' (list of OpenAI function-tool shapes, as produced by
      *   Tool::schema()) — sent to the provider in native wire form.

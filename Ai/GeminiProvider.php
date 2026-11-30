@@ -25,7 +25,11 @@ final class GeminiProvider extends AbstractProvider
     }
 
     /**
-     * @param list<array{role: string, content: string}> $messages
+     * @param list<array{role: string, content: string|list<array<string, mixed>>}> $messages
+     *   Content is a string for plain messages, or a list of parts (as
+     *   produced by the Agent's per-provider translation) for tool rounds —
+     *   passed through as the content's parts, with native `model` /
+     *   `function` roles kept as-is.
      * @param array<string, mixed> $options
      * @return array{content: string, model: string, finish_reason: string|null,
      *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int},
@@ -42,8 +46,18 @@ final class GeminiProvider extends AbstractProvider
                 $system = $message['content'];
                 continue;
             }
-            $role = $message['role'] === 'assistant' ? 'model' : 'user';
-            $contents[] = ['role' => $role, 'parts' => [['text' => $message['content']]]];
+            // Messages already translated by the Agent carry native roles
+            // ('model' for the assistant's functionCall turn, 'function'
+            // for a functionResponse) and parts lists; pass those through
+            // untouched. Plain role/content pairs are wrapped as one text
+            // part, with assistant mapped to 'model' as before.
+            $role = $message['role'];
+            if ($role !== 'model' && $role !== 'function') {
+                $role = $role === 'assistant' ? 'model' : 'user';
+            }
+            $content = $message['content'];
+            $parts = is_array($content) ? $content : [['text' => $content]];
+            $contents[] = ['role' => $role, 'parts' => $parts];
         }
         if ($contents === []) {
             throw new AiException('gemini: at least one non-system message is required.');
