@@ -138,6 +138,22 @@ final class ScheduleTask
      * command string / callable identity. The key is computed lazily
      * (see mutexKey()) so name()/cron() may be called in any order.
      *
+     * Bound objects and array-callable targets contribute a stable
+     * per-instance identity derived from their state (see
+     * stableObjectIdentity()): public and private properties, enum
+     * case/value, datetime value, or __toString() when the object has no
+     * readable properties. Two instances with identical state are the
+     * same task and share one key; instances with different state get
+     * different keys, so a `foreach ($tenants as $t)` loop scheduling
+     * closures over different objects no longer collapses to one mutex.
+     *
+     * An object with no readable stable state (no properties, no
+     * __toString, not an enum/datetime — e.g. an empty stdClass or an
+     * object whose state lives only in resources) falls back to its
+     * class name alone. Tasks closing over such objects MUST use
+     * ->name() to disambiguate them, or distinct tasks will share a
+     * mutex and all but the first will be silently suppressed.
+     *
      * Acquisition is atomic: markRun() stores a per-process random
      * token with a single Cache::remember() call (itself lock-protected
      * in the cache drivers), and only the process whose token was stored
@@ -193,11 +209,15 @@ final class ScheduleTask
             return $this->task;
         }
         if (is_array($this->task) && isset($this->task[0], $this->task[1])) {
-            $target = is_object($this->task[0]) ? get_class($this->task[0]) : $this->stringify($this->task[0]);
+            $seen = [];
+            $target = is_object($this->task[0])
+                ? $this->stableObjectIdentity($this->task[0], 0, $seen)
+                : $this->stringify($this->task[0]);
             return $target . '::' . $this->stringify($this->task[1]);
         }
         if (is_object($this->task)) {
-            return get_class($this->task);
+            $seen = [];
+            return $this->stableObjectIdentity($this->task, 0, $seen);
         }
         return '';
     }
@@ -205,9 +225,10 @@ final class ScheduleTask
     /**
      * Deterministic rendering of a closure's bound (`use`) variables,
      * so two closures defined at the same source location but closing
-     * over different values do not share a mutex. Only scalar/array
-     * content is rendered; objects contribute their class name (never
-     * an object id, which would be allocation-order dependent).
+     * over different values do not share a mutex. Scalars and arrays
+     * render by value; objects contribute a stable per-instance
+     * identity derived from their state (see stableObjectIdentity()),
+     * never an object id, which would be allocation-order dependent.
      *
      * @param array<string, mixed> $vars
      */
@@ -217,14 +238,21 @@ final class ScheduleTask
             return '';
         }
         ksort($vars);
+        $seen = [];
         $parts = [];
         foreach ($vars as $key => $value) {
-            $parts[] = $key . '=' . $this->stableValue($value, 0);
+            $parts[] = $key . '=' . $this->stableValue($value, 0, $seen);
         }
         return implode(',', $parts);
     }
 
-    private function stableValue(mixed $value, int $depth): string
+    /**
+     * @param array<int, true> $seen Object ids already being rendered on
+     *   the current path (cycle guard). spl_object_id() is used ONLY as
+     *   an in-render visited marker — it is never emitted into the
+     *   identity, so the rendering is identical across processes.
+     */
+    private function stableValue(mixed $value, int $depth, array &$seen = []): string
     {
         if ($value === null) {
             return 'null';
@@ -245,14 +273,112 @@ final class ScheduleTask
             ksort($value);
             $parts = [];
             foreach ($value as $key => $item) {
-                $parts[] = (string) $key . '=' . $this->stableValue($item, $depth + 1);
+                $parts[] = (string) $key . '=' . $this->stableValue($item, $depth + 1, $seen);
             }
             return '[' . implode(',', $parts) . ']';
         }
         if (is_object($value)) {
-            return 'object:' . get_class($value);
+            return $this->stableObjectIdentity($value, $depth, $seen);
         }
         return gettype($value);
+    }
+
+    /**
+     * Stable per-instance identity for an object, derived from its
+     * state rather than its allocation (never spl_object_id() in the
+     * output): datetimes render by value, enums by case (and backed
+     * value), other objects by their readable properties — public and
+     * non-public alike, rendered recursively with a depth cap. An
+     * object with no readable properties falls back to its __toString()
+     * when it has one; with neither, only its class name is rendered,
+     * and callers must disambiguate with ->name() (see
+     * withoutOverlapping()).
+     *
+     * The rendering is deterministic across processes: properties are
+     * sorted by name, traversal order is fixed, and the $seen cycle
+     * guard only ever suppresses a re-entrant render of an object
+     * already on the current path (marked '#cycle'); an object is
+     * removed from $seen once its subtree is rendered, so the same
+     * instance bound twice renders identically both times.
+     *
+     * @param array<int, true> $seen
+     */
+    private function stableObjectIdentity(object $value, int $depth, array &$seen): string
+    {
+        $class = get_class($value);
+        if ($value instanceof \DateTimeInterface) {
+            return 'datetime:' . $class . ':' . $value->format('Y-m-d\TH:i:s.uP');
+        }
+        if ($value instanceof \UnitEnum) {
+            $rendered = 'enum:' . $class . '::' . $value->name;
+            if ($value instanceof \BackedEnum) {
+                $rendered .= '=' . $this->stableValue($value->value, $depth + 1, $seen);
+            }
+            return $rendered;
+        }
+        if ($depth >= 3) {
+            return 'object:' . $class;
+        }
+        $id = spl_object_id($value);
+        if (isset($seen[$id])) {
+            return 'object:' . $class . '#cycle';
+        }
+        $seen[$id] = true;
+        try {
+            $props = $this->readableObjectProperties($value);
+            if ($props !== []) {
+                ksort($props);
+                $parts = [];
+                foreach ($props as $name => $propValue) {
+                    $parts[] = $name . '=' . $this->stableValue($propValue, $depth + 1, $seen);
+                }
+                return 'object:' . $class . '{' . implode(',', $parts) . '}';
+            }
+            if ($value instanceof \Stringable) {
+                // __toString() may throw at runtime (user code); the
+                // guard keeps a throwing string conversion from
+                // breaking mutex-key computation.
+                try {
+                    return 'object:' . $class . ':str:' . (string) json_encode((string) $value);
+                } catch (\Throwable) {
+                    // __toString() failed: fall through to class-only identity.
+                }
+            }
+            return 'object:' . $class;
+        } finally {
+            unset($seen[$id]);
+        }
+    }
+
+    /**
+     * All readable instance state of an object: every non-static
+     * property (public, protected and private, including inherited
+     * private ones), keyed by property name. Uninitialized typed
+     * properties and properties whose value cannot be read are skipped.
+     * Internal classes with no declared properties yield [].
+     *
+     * @return array<string, mixed>
+     */
+    private function readableObjectProperties(object $value): array
+    {
+        // $value is an object, so its class exists and the constructor
+        // cannot throw.
+        $ref = new \ReflectionClass($value);
+        $props = [];
+        foreach ($ref->getProperties() as $prop) {
+            if ($prop->isStatic()) {
+                continue;
+            }
+            try {
+                if (!$prop->isInitialized($value)) {
+                    continue;
+                }
+                $props[$prop->getName()] = $prop->getValue($value);
+            } catch (\Throwable) {
+                continue;
+            }
+        }
+        return $props;
     }
 
     /**
