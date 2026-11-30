@@ -23,8 +23,12 @@ use Siro\Core\Logger;
  * Every tool execution and every block is audit-logged via
  * {@see Logger::security()} with redacted arguments (key/token/password/
  * secret-like fields are replaced with `[REDACTED]` — keys are never
- * logged). An optional {@see BudgetTracker} is checked before each
- * provider call and recorded after it.
+ * logged). An optional {@see BudgetTracker} reserves the estimated
+ * tokens before each provider call (atomically, so parallel agents
+ * cannot both pass the budget) and settles the reservation against the
+ * provider-reported actual usage after it. A failed provider call keeps
+ * its reservation: the estimate was already admitted against the
+ * budget, so failures are fail-safe rather than free.
  *
  * @package Siro\Core\Ai
  */
@@ -106,8 +110,12 @@ class Agent
         for ($round = 1; $round <= $this->maxRounds; $round++) {
             $rounds = $round;
 
+            // Atomic admission: reserve() checks the estimate and records
+            // it under one lock — a separate check() + record() pair
+            // would let two parallel agents both pass and overspend.
+            $estimate = $this->estimateTokens($working);
             if ($this->budget !== null) {
-                $this->budget->check($this->estimateTokens($working));
+                $this->budget->reserve($estimate);
             }
 
             $options = [];
@@ -138,7 +146,7 @@ class Agent
                 'total_tokens' => $usage['total_tokens'] + $callUsage['total_tokens'],
             ];
             if ($this->budget !== null) {
-                $this->budget->record($callUsage);
+                $this->budget->settle($estimate, $callUsage);
             }
 
             $rawContent = $data['content'] ?? '';
@@ -220,7 +228,8 @@ class Agent
     private static function usageInt(array $usage, string $key): int
     {
         $value = $usage[$key] ?? 0;
-        return is_numeric($value) ? (int) $value : 0;
+        // Negative provider-reported usage must never reduce the budget.
+        return max(0, is_numeric($value) ? (int) $value : 0);
     }
 
     /**
