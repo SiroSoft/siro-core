@@ -132,29 +132,14 @@ final class WebhookTestCommand implements \Siro\Core\Commands\CommandInterface
      * Best-effort check whether a URL points at a private/local address
      * (IP literal or a hostname resolving to one). Only used for the
      * hint printed after queueing; the worker's Http guard is the
-     * authoritative check.
+     * authoritative check. Delegates to Http::isPrivateTarget() (the
+     * shared validator) so this hint sees the same ranges the guard
+     * does — CGNAT 100.64/10, Alicloud 100.100.100.200, link-local and
+     * IPv6 private ranges, and encoded numeric literals (R1A-note-1).
+     * The old IPv4-only re-implementation missed all of those.
      */
     private static function isPrivateUrl(string $url): bool
     {
-        $host = parse_url($url, PHP_URL_HOST);
-        if (!is_string($host) || $host === '') {
-            return false;
-        }
-        $ips = gethostbynamel($host);
-        if ($ips === false) {
-            $ips = filter_var($host, FILTER_VALIDATE_IP) !== false ? [$host] : [];
-        }
-        foreach ($ips as $ip) {
-            if ($ip === '::1') {
-                return true;
-            }
-            $isIp = filter_var($ip, FILTER_VALIDATE_IP) !== false;
-            $noPrivOrRes = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
-            $isPublic = filter_var($ip, FILTER_VALIDATE_IP, $noPrivOrRes) !== false;
-            if ($isIp && !$isPublic) {
-                return true;
-            }
-        }
-        return false;
+        return Http::isPrivateTarget($url);
     }
 }

@@ -255,33 +255,62 @@ final class RuntimeManager
         };
     }
 
-    private static function download(string $url, string $dest): bool
+    /**
+     * Download $url to $dest. Hardened (M8):
+     *  - SSRF validation via the shared Http validator on the initial URL
+     *    AND on every redirect hop (redirects are followed manually, so
+     *    curl never fetches an unvalidated target).
+     *  - HTTP(S) only, at most 5 redirects, no https → http downgrade
+     *    on redirect hops, no ambient proxy.
+     *  - The validated address is pinned per hop (CURLOPT_RESOLVE), so a
+     *    DNS answer changing between validation and connect cannot
+     *    rebind the download to a private address.
+     *  - Optional SHA-256 check: pass the publisher's hash when the call
+     *    site has one; a mismatch deletes the file and fails the
+     *    download. Call sites currently pass none — windows.php.net /
+     *    dev.mysql.com publish no pinned hash in this codebase — so the
+     *    download is authenticated by TLS + the pinned host only. Pin
+     *    hashes at the call sites to close that gap.
+     *  - No response-size cap here by design: runtime binaries exceed
+     *    Http's 10 MB default cap (M3 opt-out for this trusted download
+     *    path only).
+     *
+     * Returns false (never throws) on validation failure, transport
+     * failure, non-200 status, or hash mismatch.
+     */
+    private static function download(string $url, string $dest, ?string $expectedSha256 = null): bool
     {
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            return false;
+        }
+        try {
+            Http::validateUrl($url);
+        } catch (\RuntimeException $e) {
+            return false;
+        }
+
         $maxAttempts = 3;
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
-            $fp = fopen($dest, 'w+');
-            if ($fp === false) {
-                return false;
+            try {
+                $ok = self::downloadOnce($url, $dest);
+            } catch (\RuntimeException $e) {
+                // SSRF validation on a redirect hop: deterministic, do
+                // not retry.
+                if (str_contains($e->getMessage(), 'SSRF blocked')) {
+                    @unlink($dest);
+                    return false;
+                }
+                $ok = false;
             }
-
-            $ch = curl_init($url);
-            if ($ch === false) {
-                fclose($fp);
-                return false;
-            }
-
-            curl_setopt_array($ch, [
-                CURLOPT_FILE => $fp,
-                CURLOPT_TIMEOUT => 180,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_SSL_VERIFYPEER => true,
-            ]);
-            curl_exec($ch);
-            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
-            fclose($fp);
-
-            if ($httpCode === 200) {
+            if ($ok) {
+                if ($expectedSha256 !== null) {
+                    $actual = hash_file('sha256', $dest);
+                    if ($actual === false || !hash_equals(strtolower($expectedSha256), strtolower($actual))) {
+                        @unlink($dest);
+                        return false;
+                    }
+                }
                 return true;
             }
 
@@ -292,6 +321,137 @@ final class RuntimeManager
             @unlink($dest);
         }
         return false;
+    }
+
+    /**
+     * One download attempt: follows up to 5 redirects manually, each
+     * hop re-validated through Http::validateUrl() and DNS-pinned.
+     *
+     * @throws \RuntimeException with 'SSRF blocked' when a redirect hop is rejected.
+     */
+    private static function downloadOnce(string $url, string $dest): bool
+    {
+        $currentUrl = $url;
+        for ($redirects = 0; $redirects <= 5; $redirects++) {
+            $fp = fopen($dest, 'w+');
+            if ($fp === false) {
+                return false;
+            }
+
+            $location = null;
+            $ch = curl_init($currentUrl);
+            if ($ch === false) {
+                fclose($fp);
+                return false;
+            }
+
+            $headerFn = static function (mixed $handle, string $header) use (&$location): int {
+                if (str_starts_with(strtolower($header), 'location:')) {
+                    $location = trim(substr($header, strlen('location:')));
+                }
+                return strlen($header);
+            };
+            $curlOpts = [
+                CURLOPT_FILE => $fp,
+                CURLOPT_TIMEOUT => 180,
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                CURLOPT_MAXREDIRS => 5,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_PROXY => '',
+                CURLOPT_HEADERFUNCTION => $headerFn,
+            ];
+            $resolve = Http::resolveForCurl($currentUrl);
+            if ($resolve !== []) {
+                $curlOpts[CURLOPT_RESOLVE] = $resolve;
+            }
+            curl_setopt_array($ch, $curlOpts);
+            $success = curl_exec($ch);
+            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            fclose($fp);
+
+            if ($success === false) {
+                return false;
+            }
+            if ($httpCode === 200) {
+                return true;
+            }
+            if (!in_array($httpCode, [301, 302, 303, 307, 308], true) || $location === null || $location === '') {
+                return false;
+            }
+            if ($redirects === 5) {
+                return false;
+            }
+            // Resolve relative redirects against the current URL, then
+            // re-validate the hop before fetching it. A redirect must
+            // never downgrade https → http.
+            $nextUrl = self::resolveRedirectTarget($currentUrl, $location);
+            $nextScheme = strtolower((string) parse_url($nextUrl, PHP_URL_SCHEME));
+            $currentScheme = strtolower((string) parse_url($currentUrl, PHP_URL_SCHEME));
+            if (($nextScheme !== 'http' && $nextScheme !== 'https')
+                || ($currentScheme === 'https' && $nextScheme === 'http')
+            ) {
+                return false;
+            }
+            Http::validateUrl($nextUrl);
+            $currentUrl = $nextUrl;
+            @unlink($dest);
+        }
+        return false;
+    }
+
+    /**
+     * Resolve a redirect Location against the current URL (absolute,
+     * protocol-relative, absolute-path, or relative). Userinfo is
+     * stripped (R3A-N4): a redirect must never smuggle credentials into
+     * the next hop.
+     */
+    private static function resolveRedirectTarget(string $currentUrl, string $location): string
+    {
+        $location = trim($location);
+        $parsed = parse_url($location);
+        if ($parsed === false) {
+            return $location;
+        }
+        if (isset($parsed['scheme'])) {
+            $withoutUserinfo = (string) preg_replace(
+                '#^([a-z][a-z0-9+.-]*://)[^/@]*@#i',
+                '$1',
+                $location
+            );
+            $stripped = strtok($withoutUserinfo, '#');
+            return $stripped === false ? $withoutUserinfo : $stripped;
+        }
+        $base = parse_url($currentUrl);
+        if ($base === false) {
+            return $location;
+        }
+        if (isset($parsed['host'])) {
+            $stripped = strtok($location, '#');
+            return ($base['scheme'] ?? 'https') . ':' . ($stripped === false ? $location : $stripped);
+        }
+        $authority = ($base['host'] ?? '');
+        if (isset($base['port'])) {
+            $authority .= ':' . $base['port'];
+        }
+        $path = $parsed['path'] ?? '';
+        if ($path === '') {
+            $merged = $base['path'] ?? '/';
+        } elseif (str_starts_with($path, '/')) {
+            $merged = $path;
+        } else {
+            $basePath = $base['path'] ?? '/';
+            $dir = substr($basePath, 0, (int) strrpos($basePath, '/') + 1);
+            $merged = $dir . $path;
+        }
+        $url = ($base['scheme'] ?? 'https') . '://' . $authority . $merged;
+        if (isset($parsed['query'])) {
+            $url .= '?' . $parsed['query'];
+        }
+        return $url;
     }
 
     private static function extract(string $zipFile, string $targetDir): bool

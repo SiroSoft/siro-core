@@ -20,13 +20,6 @@ use Siro\Core\Http;
  */
 final class OpenAiFileSearchStore implements VectorStore
 {
-    /**
-     * Http's own default timeout (seconds). Http::timeout() is a
-     * setter-only global with no getter, so callers that temporarily
-     * change it can only restore this framework default afterwards.
-     */
-    private const HTTP_DEFAULT_TIMEOUT = 30;
-
     private string $baseUrl;
 
     public function __construct(
@@ -61,13 +54,11 @@ final class OpenAiFileSearchStore implements VectorStore
 
         $url = $this->baseUrl . '/vector_stores/' . rawurlencode($this->vectorStoreId) . '/search';
 
-        // Http::timeout() sets a process-global default: only touch it
-        // when this store's timeout differs from Http's own default,
-        // and restore that default afterwards (try/finally).
-        $restoreTimeout = $this->timeout !== self::HTTP_DEFAULT_TIMEOUT;
-        if ($restoreTimeout) {
-            Http::timeout($this->timeout);
-        }
+        // Http::timeout() sets a process-global default: save the
+        // previous value and restore it in finally (M7) instead of
+        // restoring a hardcoded default.
+        $previousTimeout = Http::getTimeout();
+        Http::timeout($this->timeout);
 
         try {
             $response = Http::post($url, ['query' => $query, 'max_num_results' => $limit], [
@@ -78,9 +69,7 @@ final class OpenAiFileSearchStore implements VectorStore
         } catch (RuntimeException $e) {
             throw new AiException('OpenAI file search request failed: ' . $e->getMessage(), 0, $e);
         } finally {
-            if ($restoreTimeout) {
-                Http::timeout(self::HTTP_DEFAULT_TIMEOUT);
-            }
+            Http::timeout($previousTimeout);
         }
 
         if (!$response->ok()) {
