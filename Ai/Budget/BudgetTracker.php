@@ -19,8 +19,14 @@ use Siro\Core\Ai\AiException;
  *   only an advisory pre-flight probe — it must never be used as the
  *   gate for a call that is then recorded separately.
  * - After the provider call, {@see settle()} reconciles the reservation
- *   with the provider-reported actual usage; the result is floored at
- *   zero, so a settle can only refund what its own reserve admitted.
+ *   with the provider-reported actual usage. A successful call is
+ *   charged at least its reservation: when the provider reports no
+ *   usage (or less than the reservation — Gemini embeddings always
+ *   report zero, and some OpenAI-compatible vendors omit `usage`
+ *   entirely), the reservation stands instead of being refunded, so
+ *   a zero-usage call can never be free. Usage above the reservation
+ *   is charged in full. A failed provider call never reaches
+ *   {@see settle()} at all, so its reservation stands as well.
  * - Reads (usedToday/check/remaining) take a shared lock, so they can
  *   never observe a half-written store file as zero.
  *
@@ -82,20 +88,24 @@ final class BudgetTracker
 
     /**
      * Reconcile a prior {@see reserve()} with the provider-reported
-     * actual usage: used = max(0, used + actual - reserved). Actual
-     * usage is clamped at zero first, and the result is floored at zero,
-     * so a settle can only refund what its own reserve admitted — it
-     * can never drive the counter negative or erase other callers'
-     * usage. Tokens already spent cannot be un-spent: when the actual
-     * usage exceeds the reservation, the excess is recorded and the
-     * next reserve() will block.
+     * actual usage: used = max(0, used + actual - reserved), where
+     * actual is floored at the reservation. Actual usage is clamped
+     * at zero first, and a missing/zero usage is treated as
+     * `actual = reserved` — a successful call is charged at least its
+     * estimate, never refunded below it. (Audit #2 R1B N1: providers
+     * that omit `usage` — Gemini embeddings always report zero —
+     * used to settle every call back to zero, making the daily
+     * budget unenforceable.) Tokens already spent cannot be
+     * un-spent: when the actual usage exceeds the reservation, the
+     * excess is recorded and the next reserve() will block. A failed
+     * provider call never reaches settle(), so its reservation stands.
      *
      * @param array{total_tokens?: int} $usage
      */
     public function settle(int $reservedTokens, array $usage): void
     {
         $reserved = max(0, $reservedTokens);
-        $actual = max(0, (int) ($usage['total_tokens'] ?? 0));
+        $actual = max($reserved, max(0, (int) ($usage['total_tokens'] ?? 0)));
         $this->updateState(static function (array $state) use ($reserved, $actual): array {
             $state['used'] = max(0, $state['used'] + $actual - $reserved);
             return $state;

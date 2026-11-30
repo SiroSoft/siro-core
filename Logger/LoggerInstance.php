@@ -48,7 +48,7 @@ final class LoggerInstance implements LoggerInterface
             'ssn',
             'passport'
         ],
-        'query' => ['token', 'key', 'secret', 'api_key', 'apikey', 'code'],
+        'query' => ['token', 'key', 'secret', 'api_key', 'apikey', 'code', 'password', 'passwd'],
     ];
 
     public function boot(string $basePath): void
@@ -122,7 +122,7 @@ final class LoggerInstance implements LoggerInterface
         $parts = [
             date('Y-m-d H:i:s'),
             strtoupper($method),
-            $path,
+            $this->redactUrl($path),
             $status,
             sprintf('%.2fms', $timeMs),
         ];
@@ -150,7 +150,7 @@ final class LoggerInstance implements LoggerInterface
             '[%s] %s %s %d %.2fms (threshold: %dms)',
             date('Y-m-d H:i:s'),
             strtoupper($method),
-            $path,
+            $this->redactUrl($path),
             $status,
             $timeMs,
             $this->slowThreshold
@@ -265,7 +265,12 @@ final class LoggerInstance implements LoggerInterface
         }
 
         $sensitive = [
-            '/(authorization\s*[:=]\s*)([^\s,;&]+)/i' => '$1[REDACTED]',
+            // The Authorization pattern must match `Bearer <token>` as ONE
+            // value (and run before the standalone Bearer pattern): the
+            // generic `authorization\s*[:=]` pattern on its own consumes
+            // the word `Bearer` as the "value" and leaves the real token
+            // in plaintext (audit #2 R1B N6).
+            '/(authorization\s*[:=]\s*(?:bearer\s+)?)([^\s,;&]+)/i' => '$1[REDACTED]',
             '/(bearer\s+)([^\s,;&]{8,})/i' => '$1[REDACTED]',
             '/((?:password|passwd)\s*[:=]\s*["\']?)([^\s,;&"\']{3,})/i' => '$1[REDACTED]',
             '/(\bpassword\b)([^"]*?)(\d{3,})/i' => '$1[REDACTED]',
@@ -357,6 +362,44 @@ final class LoggerInstance implements LoggerInterface
         // Redact key=value pairs whose key is sensitive, in place, then run
         // the generic pattern redaction over whatever remains.
         return $this->sanitizeFormBody($json);
+    }
+
+    /**
+     * Redact sensitive values in a URL query string, using the same
+     * sensitive-key list as trace `query_params` (audit #2 R1B N5).
+     * `request()`/`slowRequest()` used to write the raw path — including
+     * `?api_key=…&secret=…` — verbatim to the request/slow logs. The path
+     * itself (and non-sensitive pairs, and any `#fragment`) is preserved
+     * byte-for-byte.
+     */
+    private function redactUrl(string $path): string
+    {
+        $qPos = strpos($path, '?');
+        if ($qPos === false) {
+            return $path;
+        }
+        $fragPos = strpos($path, '#', $qPos);
+        $query = $fragPos === false
+            ? substr($path, $qPos + 1)
+            : substr($path, $qPos + 1, $fragPos - $qPos - 1);
+        $suffix = $fragPos === false ? '' : substr($path, $fragPos);
+
+        $redacted = preg_replace_callback(
+            '/(^|&)([^=&\s]+)=([^&]*)/',
+            function (array $m): string {
+                $key = urldecode($m[2]);
+                if ($this->isSensitiveKey($key, $this->sanitizeConfig['query'])) {
+                    return $m[1] . $m[2] . '=[REDACTED]';
+                }
+                return $m[0];
+            },
+            $query
+        );
+        if ($redacted === null) {
+            $redacted = $query;
+        }
+
+        return substr($path, 0, $qPos + 1) . $redacted . $suffix;
     }
 
     /**

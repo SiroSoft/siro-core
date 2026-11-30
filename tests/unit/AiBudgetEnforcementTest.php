@@ -135,15 +135,23 @@ final class AiBudgetEnforcementTest extends TestCase
         $tracker->reserve(10);
         $this->assertSame(10, $tracker->usedToday());
 
-        // Provider really spent 8: the counter settles to the actual usage.
+        // Provider really spent 8 — below the estimate, so the
+        // reservation stands (audit #2 R1B N1: settle() never refunds
+        // below the reservation; a successful call is charged at
+        // least its estimate).
         $tracker->settle(10, ['total_tokens' => 8]);
-        $this->assertSame(8, $tracker->usedToday());
+        $this->assertSame(10, $tracker->usedToday());
 
-        // Provider spent nothing: the whole reservation is refunded.
+        // Provider spent nothing: the whole reservation stands.
         $tracker->reserve(5);
-        $this->assertSame(13, $tracker->usedToday());
+        $this->assertSame(15, $tracker->usedToday());
         $tracker->settle(5, ['total_tokens' => 0]);
-        $this->assertSame(8, $tracker->usedToday());
+        $this->assertSame(15, $tracker->usedToday());
+
+        // Provider spent more than the estimate: the excess is charged.
+        $tracker->reserve(10);
+        $tracker->settle(10, ['total_tokens' => 12]);
+        $this->assertSame(27, $tracker->usedToday());
     }
 
     public function testParallelReserveCannotExceedLimit(): void
@@ -187,7 +195,10 @@ final class AiBudgetEnforcementTest extends TestCase
         $result = $agent->run([['role' => 'user', 'content' => 'Hi']]);
 
         $this->assertSame('Hello.', $result['content']);
-        $this->assertSame(0, $budget->usedToday(), 'Negative provider usage must not move the counter below zero.');
+        // 'Hi' estimates to ceil(32/4) = 8 tokens; the negative reported
+        // usage is clamped to 0 and then floored at the reservation, so
+        // the 8-token reservation stands (audit #2 R1B N1).
+        $this->assertSame(8, $budget->usedToday(), 'Negative provider usage must not refund the reservation.');
     }
 
     public function testAgentRecordsActualUsageEvenWhenItExceedsTheLimit(): void
@@ -238,8 +249,10 @@ final class AiBudgetEnforcementTest extends TestCase
 
         $session->ask('Hello');
 
-        // FakeEchoProvider reports total_tokens = 2 per call.
-        $this->assertSame(2, $budget->usedToday());
+        // FakeEchoProvider reports total_tokens = 2 per call, below the
+        // 9-token estimate for 'Hello', so the reservation stands
+        // (audit #2 R1B N1: settle() never refunds below the reservation).
+        $this->assertSame(9, $budget->usedToday());
     }
 
     public function testChatSessionStreamFallbackRecordsActualUsage(): void
@@ -253,7 +266,9 @@ final class AiBudgetEnforcementTest extends TestCase
         });
 
         $this->assertSame(['Echo: Hi'], $tokens);
-        $this->assertSame(2, $budget->usedToday());
+        // Reported total_tokens = 2 is below the 8-token estimate for
+        // 'Hi', so the reservation stands (audit #2 R1B N1).
+        $this->assertSame(8, $budget->usedToday());
     }
 
     // --- (3) ProviderFactory wires daily_token_budget from config ---

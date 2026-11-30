@@ -197,6 +197,15 @@ The logger automatically redacts sensitive data using regex patterns. The follow
 - **JSON patterns:** all of the above matched inside JSON strings
 - **Key-value patterns:** `password=secret123`, `Authorization: Bearer xyz`, `api_key=xyz`, etc.
 
+**Scope — redaction is per path, not blanket.** `debug()` and `security()`
+contexts are recursively redacted, and `error()` / `warning()` messages are
+pattern-redacted. `request()` / `slowRequest()` write the URL path as-is
+except that sensitive *query-string values* (same list as "Query params"
+above) are replaced with `[REDACTED]` — a secret embedded in a path
+*segment* (not a query value) is not redacted, so do not put secrets in URL
+paths. Free-text `Authorization: Bearer <token>` is redacted as one value
+(`Authorization: Bearer [REDACTED]`).
+
 Field matching is token-based (split on `_`, `-` and camelCase boundaries), so a bare `key` field matches `api_key`, `apiKey` and `Api-Key` — but not lookalikes such as `monkey` or `keyboard`. Values under a sensitive key are redacted whatever their type (string, number, nested object).
 
 `debug()` and `security()` contexts are recursively redacted before being written, and `security()` event strings are sanitized too. Non-JSON request/response bodies (e.g. `application/x-www-form-urlencoded`) are redacted per `key=value` pair the same way.

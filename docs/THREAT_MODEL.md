@@ -124,7 +124,7 @@ All high-risk items are mitigated. Items requiring future work noted with "not y
 Session Hijacking
 ├── 1. Steal session ID
 │   ├── 1.1 XSS (mitigated: CSP headers via `CspMiddleware`)
-│   ├── 1.2 Network sniffing (mitigated: HTTPS enforced, `secure` cookie flag)
+│   ├── 1.2 Network sniffing (partially mitigated: session cookies carry the `Secure` flag; HTTPS/HSTS itself is the deployer's responsibility — the framework enforces no HTTPS redirect and sends no HSTS header; add the middleware, see SECURITY.md §Security Headers)
 │   └── 1.3 Log leakage (mitigated: `sanitizeHeaders` strips cookies)
 ├── 2. Replay stolen ID
 │   ├── 2.1 Idle timeout — rejected after inactivity (mitigated: `SESSION_IDLE_TIMEOUT`)

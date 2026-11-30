@@ -46,11 +46,15 @@ final class Schedule
                 continue;
             }
 
-            if ($task->isLocked()) {
+            // Atomic mutex acquisition: markRun() returns false when
+            // another process already holds the mutex. There is deliberately
+            // no separate isLocked() check before it — that
+            // check-then-mark gap let two simultaneous runs both execute
+            // (audit M17). The mutex is not released after the run
+            // (audit N3 follow-up); it lives for the configured TTL.
+            if (!$task->markRun($now)) {
                 continue;
             }
-
-            $task->markRun($now);
 
             try {
                 if ($task->type === 'command') {
