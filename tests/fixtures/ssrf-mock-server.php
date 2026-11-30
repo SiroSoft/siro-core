@@ -25,6 +25,12 @@
  *   /redir-loop            301 Location: /redir-loop    (exceeds the 5-hop cap)
  *   /redir-301-loopback    301 Location: http://127.0.0.1:{port}/canary
  *   /redir-307-loopback    307 Location: http://127.0.0.1:{port}/canary
+ *   /redir-301-meta-ali-hex 301 Location: http://0x646464c8:{port}/canary
+ *   /redir-301-meta-ali-dec 301 Location: http://1684301000:{port}/canary
+ *   /redir-301-meta-ali-oct 301 Location: http://0144.0144.0144.0310:{port}/canary
+ *   /redir-301-meta-aws-hex 301 Location: http://0xa9fea9fe:{port}/canary
+ *   /redir-chain-meta      301 Location: /redir-301-meta-ali-hex (two-hop chain
+ *                          ending at an encoded metadata IP)
  *   /redir-301-stream      301 Location: /stream-body (with a 301 response body
  *                          that must be discarded, never delivered)
  *   /stream-body           200 'CHUNK-1CHUNK-2'
@@ -49,6 +55,7 @@ $ssrfEchoMethod = static function (): void {
 
 $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?? '/';
 $host = $_SERVER['HTTP_HOST'] ?? '127.0.0.1:18905';
+$port = explode(':', $host)[1] ?? '18905';
 
 match ($uri) {
     '/ok' => (function (): void {
@@ -75,6 +82,11 @@ match ($uri) {
     '/redir-loop' => $ssrfRedirect('/redir-loop', 301),
     '/redir-301-loopback' => $ssrfRedirect('http://' . $host . '/canary', 301),
     '/redir-307-loopback' => $ssrfRedirect('http://' . $host . '/canary', 307),
+    '/redir-301-meta-ali-hex' => $ssrfRedirect('http://0x646464c8:' . $port . '/canary', 301),
+    '/redir-301-meta-ali-dec' => $ssrfRedirect('http://1684301000:' . $port . '/canary', 301),
+    '/redir-301-meta-ali-oct' => $ssrfRedirect('http://0144.0144.0144.0310:' . $port . '/canary', 301),
+    '/redir-301-meta-aws-hex' => $ssrfRedirect('http://0xa9fea9fe:' . $port . '/canary', 301),
+    '/redir-chain-meta' => $ssrfRedirect('/redir-301-meta-ali-hex', 301),
     '/redir-301-stream' => $ssrfRedirect('/stream-body', 301, 'REDIRECT-BODY-MUST-BE-DISCARDED'),
     '/stream-body' => (function (): void {
         header('Content-Type: text/plain');
