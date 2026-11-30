@@ -102,10 +102,14 @@ try {
 3. **Algorithm pinning** — always uses server-configured algorithm, ignores token's `alg` header
 4. Signature verification (HS256 or RS256)
 5. Expiration check
-6. Issued-at sanity check (rejects `iat > now + 60s`)
+6. Issued-at check (rejects a missing or invalid `iat`, and `iat > now + 60s`)
 7. `sub` (user ID) validation
 8. `ver` (token version) validation
 9. JTI blacklist check
+
+Two leniencies to know: a token whose `exp` is exactly `now` is still
+accepted (expiry rejects only `exp < now`), and `iss` is set on encode
+(`APP_URL`, or `siro-api`) but is never checked on decode.
 
 ---
 
@@ -135,7 +139,14 @@ putenv('JWT_PREVIOUS_SECRET=old-secret-min-32-chars');
 
 // 2. Rotate programmatically
 JWT::rotateKey('newer-secret-min-32-chars');
-// Increments JWT_KEY_VERSION, sets new JWT_SECRET
+// Increments JWT_KEY_VERSION, switches JWT_SECRET to the new secret
+// in-process ($_ENV/$_SERVER/putenv), and records the old secret as
+// JWT_PREVIOUS_SECRET so old tokens stay valid during the window.
+// The .env file is updated only when an $envPath is passed, and the
+// previous secret is not persisted there — for grace across processes,
+// set JWT_PREVIOUS_SECRET in the environment. The new secret is not
+// validated by rotateKey() itself; JWT::secret() enforces the strength
+// rules (>= 32 chars, no placeholder) when it is next used.
 
 // 3. During verification, both current and previous secrets are tried
 // Decode checks: hash_equals(sign(data, current_secret), signature) ||
@@ -145,7 +156,10 @@ JWT::rotateKey('newer-secret-min-32-chars');
 The `verifyHs256WithRotation()` method:
 1. Verifies against the **current** `JWT_SECRET`
 2. Falls back to `JWT_PREVIOUS_SECRET` if signature doesn't match
-3. The previous secret is only accepted if `JWT_KEY_VERSION > 1`
+3. The previous secret is only accepted if `JWT_KEY_VERSION > 1` **and** it
+   passes the same strength rules as the current secret (≥ 32 characters,
+   no placeholder) — a short or placeholder previous secret is ignored,
+   and tokens signed with it are rejected.
 
 ---
 

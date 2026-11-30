@@ -81,7 +81,7 @@ final class JWTExtraMutationTest extends TestCase
     {
         JWT::blacklistJti('expired-jti-123', time() - 10);
         $token = JWT::encode(['sub' => 1, 'ver' => 1, 'type' => JWT::TYPE_ACCESS, 'jti' => 'expired-jti-123',
-            'exp' => time() + 3600]);
+            'iat' => time(), 'exp' => time() + 3600]);
         $claims = JWT::decode($token);
         $this->assertSame(1, $claims['sub']);
     }

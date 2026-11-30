@@ -235,7 +235,12 @@ final class JWT
             throw new RuntimeException('Token expired.');
         }
 
-        $iat = is_numeric($payload['iat'] ?? null) ? (int) $payload['iat'] : 0;
+        $iat = $payload['iat'] ?? null;
+        if (!is_numeric($iat) || (int) $iat <= 0) {
+            throw new RuntimeException('JWT token missing required "iat" claim (issued at). Token may be malformed ' .
+                'or tampered.');
+        }
+        $iat = (int) $iat;
         if ($iat > $now + 60) {
             throw new RuntimeException('Token issued in the future.');
         }
@@ -345,16 +350,24 @@ final class JWT
             throw new RuntimeException('JWT_SECRET is not configured.');
         }
 
-        $lowerSecret = strtolower($secret);
-        $looksLikePlaceholder = str_contains($lowerSecret, 'change_this')
-            || str_contains($lowerSecret, 'please_set')
-            || str_contains($lowerSecret, 'your_secret');
-
-        if ($looksLikePlaceholder || strlen($secret) < 32) {
+        if (self::isWeakSecret($secret)) {
             throw new RuntimeException('JWT_SECRET is too weak. Use at least 32 characters.');
         }
 
         return $secret;
+    }
+
+    /**
+     * Shared strength rule for the current secret and the previous secret
+     * (audit #2 R1B M11): at least 32 characters, and not a placeholder.
+     */
+    private static function isWeakSecret(string $secret): bool
+    {
+        $lowerSecret = strtolower($secret);
+        return str_contains($lowerSecret, 'change_this')
+            || str_contains($lowerSecret, 'please_set')
+            || str_contains($lowerSecret, 'your_secret')
+            || strlen($secret) < 32;
     }
 
     public static function getKeyVersion(): string
@@ -370,11 +383,39 @@ final class JWT
         self::$keyVersion = $version;
     }
 
+    /**
+     * Rotate to a new secret, effective in this process immediately.
+     *
+     * The previous implementation only called `putenv()`, but `Env::get()`
+     * checks `$_ENV` first, so the rotation was a silent in-process no-op:
+     * the old secret kept signing/verifying and new-secret tokens were
+     * rejected (audit #2 R1B M12). This now updates `$_ENV` and `$_SERVER`
+     * as well, and records the old secret as `JWT_PREVIOUS_SECRET` so
+     * tokens signed with it stay valid during the rotation window. The
+     * `.env` file write (when `$envPath` is given) still only updates
+     * `JWT_SECRET`/`JWT_KEY_VERSION` — the previous secret is an
+     * in-process grace value; for cross-process grace, set
+     * `JWT_PREVIOUS_SECRET` in the environment of the next process.
+     *
+     * The new secret is not validated here — `secret()` enforces the
+     * strength rules (≥ 32 characters, no placeholder) when the secret is
+     * next used to sign or verify, exactly as before.
+     */
     public static function rotateKey(string $newSecret, string $envPath = ''): void
     {
+        $oldSecret = (string) Env::get('JWT_SECRET', '');
         $newVersion = (int) self::getKeyVersion() + 1;
         putenv("JWT_KEY_VERSION={$newVersion}");
         putenv("JWT_SECRET={$newSecret}");
+        $_ENV['JWT_KEY_VERSION'] = (string) $newVersion;
+        $_ENV['JWT_SECRET'] = $newSecret;
+        $_SERVER['JWT_KEY_VERSION'] = (string) $newVersion;
+        $_SERVER['JWT_SECRET'] = $newSecret;
+        if ($oldSecret !== '') {
+            putenv("JWT_PREVIOUS_SECRET={$oldSecret}");
+            $_ENV['JWT_PREVIOUS_SECRET'] = $oldSecret;
+            $_SERVER['JWT_PREVIOUS_SECRET'] = $oldSecret;
+        }
         Env::reset();
         self::$keyVersion = (string) $newVersion;
         if ($envPath !== '' && is_file($envPath) && is_writable($envPath)) {
@@ -400,6 +441,14 @@ final class JWT
     {
         $secret = (string) Env::get('JWT_PREVIOUS_SECRET', '');
         if ($secret === '') {
+            return '';
+        }
+        // The previous secret is trusted for verification exactly when a
+        // rotation has happened, so it must pass the same strength rules
+        // as the current secret — a 5-char or placeholder previous secret
+        // was previously accepted (audit #2 R1B M11). A weak value is
+        // ignored rather than trusted.
+        if (self::isWeakSecret($secret)) {
             return '';
         }
         return $secret;

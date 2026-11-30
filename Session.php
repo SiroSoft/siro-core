@@ -197,12 +197,16 @@ final class Session
             $this->saveToRedis();
         }
 
-        // Remove old session file
+        // Remove old session: file driver deletes the old file; the Redis
+        // driver must delete the old key too — previously the old Redis id
+        // stayed valid after rotation (audit #2 R1C M13 / D-06).
         if ($this->driver !== self::DRIVER_REDIS) {
             $oldPath = $this->filePath . DIRECTORY_SEPARATOR . $oldId . '.json';
             if (is_file($oldPath)) {
                 unlink($oldPath);
             }
+        } else {
+            $this->deleteFromRedis($oldId);
         }
 
         if (!headers_sent()) {
@@ -392,12 +396,12 @@ final class Session
         }
     }
 
-    private function deleteFromRedis(): void
+    private function deleteFromRedis(string $sessionId = ''): void
     {
         try {
             $redis = $this->getRedis();
             if ($redis !== null) {
-                $redis->del('session:' . $this->sessionId);
+                $redis->del('session:' . ($sessionId !== '' ? $sessionId : $this->sessionId));
             }
         } catch (\Throwable) {
         }
