@@ -159,7 +159,7 @@
 ## v1.6.0 (2026-11-29)
 
 ### Added
-- AI track (G9): new `Ai/` runtime — provider abstraction (`LlmProvider` interface + OpenAI-compatible provider by default + native Anthropic messages and Gemini adapters; `config/ai.php`; `ai:test-connection`); multi-turn chat with SSE streaming (`Http::stream()` + `Ai/SseResponse.php`) and structured output validated with `Validator.php`; agent + tool registry with a mandatory approval gate before mutating tools run (max 5 tool-call rounds/session, tool calls recorded as redacted `[SECURITY]` log lines via `Logger::security()` — `ai.tool.blocked` / `ai.tool.executed` — not a JSONL audit trail and not HMAC-chained; use `Audit::log()` for a tamper-evident JSONL trail); MCP client (`Ai/Mcp/McpClient.php`) to call external MCP tools plus standardized introspection contracts (`siro-mcp-server` stays a separate package); embeddings + `SimilaritySearch` against provider-hosted vector stores (pgvector only an optional hook); conversation memory trait + sample migration and a daily token budget (`Ai/Budget/`).
+- AI track (G9): new `Ai/` runtime — provider abstraction (`LlmProvider` interface + OpenAI-compatible provider by default + native Anthropic messages and Gemini adapters; `config/ai.php`; `ai:test-connection`); multi-turn chat with SSE streaming (`Http::stream()` + `Ai/SseResponse.php`) and structured output validated with `Ai\StructuredOutput::validate()` (a dedicated JSON-schema validator — not the `Validator.php` rule engine, whose rule language is flat and cannot express schemas); agent + tool registry with a mandatory approval gate before mutating tools run (max 5 tool-call rounds/session, tool calls recorded as redacted `[SECURITY]` log lines via `Logger::security()` — `ai.tool.blocked` / `ai.tool.executed` — not a JSONL audit trail and not HMAC-chained; use `Audit::log()` for a tamper-evident JSONL trail); MCP client (`Ai/Mcp/McpClient.php`) to call external MCP tools plus standardized introspection contracts (`siro-mcp-server` stays a separate package); embeddings + `SimilaritySearch` against provider-hosted vector stores (pgvector only an optional hook; embeddings use the chat model by default — there is no separate embedding-model setting in v1.6.0); conversation memory trait + sample migration and a daily token budget (`Ai/Budget/`).
 - 3 new CLI commands (102 → 105): `ai:test-connection`, `make:agent`, `make:tool`.
 
 **There are no breaking changes from v1.5.3 to v1.6.0.** The `Ai/` tree is entirely new; no existing public API signature changed. A7 image/audio + multimodal is deferred.
@@ -213,9 +213,10 @@
   returns early unless the literal key `"siro"` appears in the file
   (composer always serializes `extra.siro.providers` with that exact key,
   so a false negative cannot happen; a false positive only costs one full
-  parse, as before). Measured boot min 1.72–1.83 ms → 0.43–0.44 ms
-  (back-to-back on the same host; the earlier loaded-host session measured
-  2.36–2.48 ms before the fix). Regression tests: no-provider fixture, malformed JSON
+  parse, as before). Measured in-process re-boot min 1.72–1.83 ms → 0.39–0.57 ms
+  (best case, warm OPcache; the figure is a warm re-boot minimum, not a
+  cold start — a fresh-process cold start on this VM is ~85–120 ms;
+  re-measured 30 Nov 2026, PHP 8.4.28). Regression tests: no-provider fixture, malformed JSON
   without the key, and a declared provider still being discovered.
 
 ## v1.5.1 (2026-11-28)

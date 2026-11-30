@@ -158,6 +158,59 @@ ever did run, it would accept any request whose cookie and header the
 caller set to the same value, since it only checks that the two match.
 Do not rely on it; treat it as dead code.
 
+## Session Cookie
+
+The session cookie (`siro_session`) is set by `Session` on `start()`,
+`save()`, and `regenerate()` with `HttpOnly` and `SameSite=Strict`, a
+24-hour lifetime, and path `/`.
+
+**`Secure` is scheme-based.** The cookie carries the `Secure` attribute
+only when the current request is HTTPS — detected from `$_SERVER['HTTPS']`,
+port 443, or `X-Forwarded-Proto: https` (for apps behind a TLS-terminating
+proxy). Over plain HTTP the cookie is set without `Secure`, so sessions
+work on the framework's own plain-HTTP dev server (`php siro serve`) and
+on local development; in production behind HTTPS the cookie is never sent
+over a cleartext connection.
+
+> **Behaviour change (post-v1.6.1 fix round, auth lane R1C-N1).** In v1.6.1
+> the cookie was `Secure` unconditionally, so sessions never persisted over
+> plain HTTP at all — including the framework's own dev server. From the
+> fix round onward the rule above applies. If you relied on the old
+> unconditional-`Secure` behaviour, serve your app over HTTPS (the
+> recommended setup) — there is no config flag to force `Secure` on
+> plain-HTTP requests.
+
+---
+
+## Outbound HTTP & Proxy Environment
+
+`Http` is curl-based, and curl honours the ambient proxy environment
+variables (`http_proxy`, `https_proxy`, `no_proxy` / `NO_PROXY`) unless a
+request disables the proxy. The framework sets **no** `CURLOPT_PROXY` /
+`CURLOPT_NOPROXY` of its own, so:
+
+- If `http_proxy` / `https_proxy` is set in the process environment, **all**
+  outbound `Http` requests go through that proxy — including requests to
+  loopback/private hosts — and the proxy, not the framework, resolves the
+  hostname and receives the full absolute URL.
+- The SSRF validation in `Http::validateUrl()` assumes a direct connection:
+  it validates the hostname as the framework resolves it. Behind a proxy
+  that assumption does not hold.
+- To make outbound HTTP ignore the ambient proxy, unset the variables for
+  the process (`env -u http_proxy -u https_proxy …`) or set `no_proxy` to
+  cover the hosts that must stay direct (e.g. `no_proxy=localhost,127.0.0.1`).
+
+The S3 transport (`Storage` with the S3 driver) does **not** use curl — it
+issues requests through PHP's `http` stream wrapper, which does not read
+proxy environment variables. Proxy handling for S3 is therefore "no proxy"
+unless the stream context is given one explicitly.
+
+> **Note:** proxy handling for `Http` is under review in the post-v1.6.1
+> fix round (http lane, R1A-N1 — no decision taken yet at the time of
+> writing). The behaviour above is the v1.6.1 behaviour; if the http lane
+> lands an explicit opt-in proxy or a default `CURLOPT_PROXY => ''`, this
+> section will be updated with the new rule.
+
 ---
 
 ## CORS
