@@ -27,9 +27,11 @@ final class GeminiProvider extends AbstractProvider
     /**
      * @param list<array{role: string, content: string|list<array<string, mixed>>}> $messages
      *   Content is a string for plain messages, or a list of parts (as
-     *   produced by the Agent's per-provider translation) for tool rounds —
-     *   passed through as the content's parts, with native `model` /
-     *   `function` roles kept as-is.
+     *   produced by the Agent's per-provider translation) for tool rounds.
+     *   A legacy `role: "function"` message is translated to a
+     *   `functionResponse` part in a `role: "user"` content — the
+     *   generateContent `Content.role` supports only `user`/`model`,
+     *   so the legacy role is never sent.
      * @param array<string, mixed> $options
      * @return array{content: string, model: string, finish_reason: string|null,
      *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int},
@@ -41,24 +43,39 @@ final class GeminiProvider extends AbstractProvider
 
         $system = null;
         $contents = [];
+        /** @var list<array<string, mixed>> $pendingResponses */
+        $pendingResponses = [];
+        $flushResponses = static function () use (&$contents, &$pendingResponses): void {
+            if ($pendingResponses === []) {
+                return;
+            }
+            $contents[] = ['role' => 'user', 'parts' => $pendingResponses];
+            $pendingResponses = [];
+        };
         foreach ($messages as $message) {
             if ($message['role'] === 'system') {
                 $system = $message['content'];
                 continue;
             }
-            // Messages already translated by the Agent carry native roles
-            // ('model' for the assistant's functionCall turn, 'function'
-            // for a functionResponse) and parts lists; pass those through
-            // untouched. Plain role/content pairs are wrapped as one text
-            // part, with assistant mapped to 'model' as before.
-            $role = $message['role'];
-            if ($role !== 'model' && $role !== 'function') {
-                $role = $role === 'assistant' ? 'model' : 'user';
+            if ($message['role'] === 'function') {
+                // Legacy role: translate to a functionResponse part in a
+                // 'user' content, exactly like the Agent's
+                // translateForGemini() does. Consecutive function results
+                // merge into one content so user/model alternation holds.
+                $pendingResponses = array_merge($pendingResponses, $this->functionMessageParts($message));
+                continue;
             }
+            $flushResponses();
+            // Messages already translated by the Agent carry the native
+            // 'model' role and parts lists; pass those through untouched.
+            // Plain role/content pairs are wrapped as one text part,
+            // with assistant mapped to 'model' as before.
+            $role = $message['role'] === 'model' || $message['role'] === 'assistant' ? 'model' : 'user';
             $content = $message['content'];
             $parts = is_array($content) ? $content : [['text' => $content]];
             $contents[] = ['role' => $role, 'parts' => $parts];
         }
+        $flushResponses();
         if ($contents === []) {
             throw new AiException('gemini: at least one non-system message is required.');
         }
@@ -138,6 +155,43 @@ final class GeminiProvider extends AbstractProvider
             $result['tool_calls'] = $toolCalls;
         }
         return $result;
+    }
+
+    /**
+     * Translate one legacy `role: "function"` message to
+     * `functionResponse` parts for a `user` content.
+     *
+     * String content becomes a single functionResponse (name from the
+     * message's `name`, as the legacy OpenAI function-message shape
+     * carries it); a list content is already functionResponse parts
+     * and passes through unchanged.
+     *
+     * @param array<string, mixed> $message
+     * @return list<array<string, mixed>>
+     */
+    private function functionMessageParts(array $message): array
+    {
+        $content = $message['content'];
+        if (is_string($content)) {
+            $name = $message['name'] ?? '';
+            return [[
+                'functionResponse' => [
+                    'name' => is_string($name) ? $name : '',
+                    'response' => ['content' => $content],
+                ],
+            ]];
+        }
+        if (is_array($content)) {
+            // A single part (associative) vs a list of parts.
+            if (isset($content['functionResponse'])) {
+                /** @var array<string, mixed> $content */
+                return [$content];
+            }
+            /** @var list<array<string, mixed>> $parts */
+            $parts = array_values($content);
+            return $parts;
+        }
+        return [];
     }
 
     /**
@@ -240,6 +294,7 @@ final class GeminiProvider extends AbstractProvider
             );
             $vectors[] = $vector;
         }
+        $this->requireEmbeddingCount($vectors, count($texts));
 
         return [
             'embeddings' => $vectors,

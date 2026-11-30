@@ -167,10 +167,33 @@ abstract class AbstractProvider implements LlmProvider
      */
     protected function normalizeUsage(array $usage): array
     {
-        $prompt = self::toInt($usage['prompt_tokens'] ?? $usage['input_tokens'] ?? 0);
-        $completion = self::toInt($usage['completion_tokens'] ?? $usage['output_tokens'] ?? 0);
-        $total = self::toInt($usage['total_tokens'] ?? ($prompt + $completion));
+        // Negative provider-reported usage must never reduce a budget or
+        // a counter: clamp every field to zero (mirrors Agent::usageInt()).
+        $prompt = max(0, self::toInt($usage['prompt_tokens'] ?? $usage['input_tokens'] ?? 0));
+        $completion = max(0, self::toInt($usage['completion_tokens'] ?? $usage['output_tokens'] ?? 0));
+        $total = max(0, self::toInt($usage['total_tokens'] ?? ($prompt + $completion)));
         return ['prompt_tokens' => $prompt, 'completion_tokens' => $completion, 'total_tokens' => $total];
+    }
+
+    /**
+     * A provider must return exactly one embedding per input text. A
+     * short (or long) response is a loud AiException here, at the
+     * provider layer, so every caller — Embeddings, SimilaritySearch,
+     * direct provider callers — gets the check instead of silently
+     * indexing the wrong vectors or taking a wrong [0].
+     *
+     * @param list<list<float>> $vectors
+     */
+    protected function requireEmbeddingCount(array $vectors, int $expected): void
+    {
+        $got = count($vectors);
+        if ($got !== $expected) {
+            throw new AiException(
+                $this->name() . ': embeddings response returned ' . $got
+                . ($got === 1 ? ' embedding' : ' embeddings') . ' for ' . $expected
+                . ($expected === 1 ? ' text' : ' texts') . '.'
+            );
+        }
     }
 
     /** Non-numeric usage values (bad provider payloads) count as 0. */

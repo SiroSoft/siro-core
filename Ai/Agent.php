@@ -217,7 +217,10 @@ class Agent
     {
         $wire = [];
         foreach ($toolCalls as $call) {
-            $encoded = json_encode($call['arguments']);
+            // Empty arguments must encode as a JSON object ("{}"), never
+            // a JSON array ("[]") — strict OpenAI-compatible vendors
+            // reject a non-object arguments string.
+            $encoded = $call['arguments'] === [] ? '{}' : json_encode($call['arguments']);
             $wire[] = [
                 'id' => $call['id'] ?? '',
                 'type' => 'function',
