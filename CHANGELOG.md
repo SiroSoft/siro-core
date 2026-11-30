@@ -18,6 +18,48 @@
   Trust boundary (documented on `Tool`): a tool registered as read-only
   is trusted as read-only — only register reviewed tools as read-only;
   register third-party or unreviewed tools as mutating.
+- DB migrations (audit #3 M20): `Blueprint` auto-generated index/unique
+  names longer than MySQL's 64-byte identifier limit are now truncated
+  with a deterministic 8-char sha256 suffix (e.g.
+  `idx_very_long_table_name_for_orders_customer_account_re_a254b630`),
+  and auto names are now quoted in emitted SQL. Previously a 133-char
+  auto name failed live on MySQL 8.0 with `ERROR 1059 (42000)` while the
+  SQLite-based suite stayed green. Short names are unchanged; explicit
+  names are never renamed. A live-MySQL migration gate
+  (`scripts/mysql-migration-gate.php`, now a release-check step) runs
+  the repo migrations plus the M20 probes against real MySQL 8.0 so
+  this class can never regress silently.
+- Queue (audit #3): `Queue::push()` now rejects empty/blank/malformed
+  job names and non-JSON-encodable data instead of creating a poison
+  job that cycled `failed_jobs` → `retryFailed` forever;
+  `retryFailed()` skips such rows and leaves them inspectable in
+  `failed_jobs`. Redis `work()` no longer silently drops malformed
+  payloads — it logs loudly, writes a `failed_jobs` row, and preserves
+  the payload on `siro:queue:{queue}:dead`. Redis drivers are now
+  fork-safe (children get a fresh connection; `lock()` returns `false`
+  instead of throwing on a broken socket). Also fixed: `Database::first()`
+  / `select()` / `execute()` now release the statement cursor, so a
+  second SQLite connection can write immediately after queue work
+  (previously "database is locked" for ~60 s).
+- CLI (audit #3): all `make:*` generators now reject invalid class
+  names (digit-leading like `123`/`9lives`, or PHP reserved words)
+  with exit 1 and a clear error instead of writing unparseable PHP
+  and exiting 0. `php siro new` no longer copies database files
+  (`*.sqlite`/`*.sqlite3`/`*.db` + sidecars), `*.log` files, or
+  anything under `storage/` except `storage/lang/` translations into
+  a new project. The release-check composer resolver now `--version`-
+  verifies every candidate, honours an explicit `$COMPOSER` or fails
+  loudly, and never walks past the repository boundary.
+- AI providers (audit #3): `GeminiProvider::chat()` no longer forwards
+  a legacy `role:"function"` message verbatim — it translates to the
+  documented `user`/`model` shape like the Agent path does (direct
+  `role:"tool"` callers should still go through the Agent).
+  `embeddings()` on both providers now throws `AiException` when the
+  returned vector count differs from the input count (previously a
+  1-vector reply to 3 texts passed silently). Provider-reported usage
+  is now clamped to zero at the provider layer (negative usage no
+  longer passes through). Empty tool args now encode as `"{}"` on the
+  OpenAI wire (was `"[]"`).
 
 ### Changed
 - AI budget: `BudgetTracker::settle()` now floors a successful call's
@@ -76,6 +118,43 @@
   block in `routes/api.php` consumed everything to end-of-file,
   including the `/api` group's closing `});`, leaving the file
   unparseable (`php -l`: unclosed `{`).
+- Scheduler (audit #3 R1C-C1): `withoutOverlapping()` mutex keys now
+  distinguish tasks that close over (or are) different objects of the
+  same class, based on the objects' state. Previously all such tasks
+  shared one key and only the first ran per TTL — e.g. a
+  `foreach ($tenants…)` loop scheduling closures over different tenant
+  objects. **If a bound object exposes no readable state (no
+  properties, no `__toString`, not an enum/datetime), give the task an
+  explicit `->name()` or it will still share a mutex with other tasks
+  over objects of the same class.** Identically-defined tasks built in
+  different processes still share one key.
+- Logger (audit #3): redaction now covers 27 query keys (was 8),
+  plural keys (`tokens`, `apiKeys`, `passwords`, …), `Authorization:
+  Basic/Digest` and `Cookie: session=` free-text values, and
+  space-separated `secret <v>` / `api_key <v>` forms (token-shaped
+  values only). `request()` also sanitizes `ip`/`traceId`/`userAgent`,
+  and URL fragments plus `;`-separated params are redacted. Deliberate
+  non-changes: `{"code":…}` in JSON bodies is not redacted (status
+  code); path-segment secrets are still not redacted.
+- JWT: `JWT::rotateKey()` now validates the new secret with the same
+  rule as the previous-secret check (≥ 32 chars, no placeholder) and
+  throws before mutating anything — previously rotating to a weak
+  secret bricked JWT entirely (old and new tokens rejected, version
+  still bumped).
+- AI budget: `BudgetTracker::settle()` now reconciles against the
+  reservation actually made on the same tracker instance — a settle
+  with no matching `reserve()` is a no-op (it previously minted
+  tokens), over-claimed reservations clamp to what was reserved, and
+  settling the same reservation twice cannot double-charge. Reserve
+  and settle must be paired on one instance; all in-framework callers
+  already do this. The N1 settle floor is unchanged.
+- Queue: `Queue::push()` with an empty/blank/malformed job name or
+  non-JSON-encodable data now throws `InvalidArgumentException`
+  (previously a poison job). `retryFailed()` no longer re-queues such
+  rows. Redis `work()` on a malformed payload now returns `true`
+  (looked like an empty queue before) and dead-letters the payload.
+  `Queue::push(..., timeout: N)` still raises N < 30 to 30 — now
+  documented (it protects the worker's claim lock).
 
 ## v1.6.0 (2026-11-29)
 

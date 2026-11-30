@@ -76,6 +76,37 @@ third-party or unreviewed tools as mutating.
   regenerated block is the last one (it previously consumed the `/api`
   group's closing `});`, leaving the file unparseable).
 
+### Audit #3 fixes in v1.6.1
+
+- **Scheduler mutex keys now distinguish objects by state.** If you
+  schedule closures over objects in a loop (e.g. per-tenant tasks)
+  without `->name()`, each task now correctly gets its own mutex —
+  previously only the first ran. If a bound object exposes no readable
+  state, give the task an explicit `->name()` or it will still share a
+  mutex with other tasks over objects of the same class.
+- **`BudgetTracker::settle()` must pair with `reserve()` on the same
+  instance.** A settle with no matching reservation is now a no-op and
+  over-claims clamp to what was reserved. All in-framework callers
+  already pair them; only custom callers that reserve on one instance
+  and settle on another are affected.
+- **`JWT::rotateKey()` rejects weak new secrets.** Rotating to a
+  < 32-char or placeholder secret now throws instead of bricking auth.
+- **`Queue::push()` validates job names.** Empty/blank/malformed job
+  names and non-JSON-encodable data now throw `InvalidArgumentException`
+  at push time. `Queue::push(..., timeout: N)` still raises N < 30 to
+  30 (now documented).
+- **`make:*` generators reject invalid class names** (digit-leading or
+  PHP reserved words) with exit 1 instead of writing unparseable PHP.
+- **Blueprint auto index names are capped at 64 bytes** (deterministic
+  hash suffix). Use `Blueprint::autoIndexName()` to compute the name
+  for `dropIndex()`/`dropUnique()` on a long auto-named index created
+  after this change.
+- **Embeddings count mismatch now throws.** `embeddings()` throws
+  `AiException` when the provider returns fewer/more vectors than the
+  input count; `GeminiProvider::chat()` translates legacy
+  `role:"function"` messages to the documented `user`/`model` shape.
+  Empty tool args now encode as `"{}"` on the OpenAI wire.
+
 ---
 
 ## v1.5.3 → v1.6.0 (2026-11-29)

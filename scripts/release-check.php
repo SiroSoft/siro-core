@@ -57,6 +57,16 @@ $steps = [
     ['name' => 'PHPStan (Level Max)', 'cmd' => $php . ' vendor/bin/phpstan analyse --level=max --no-progress'
         . ' --memory-limit=1G'],
     ['name' => 'PHPUnit', 'cmd' => $php . ' vendor/bin/phpunit --no-progress'],
+    // Live-MySQL migration gate (audit #3 M20): the PHPUnit suite runs on
+    // SQLite, so a migration MySQL rejects — e.g. a Blueprint auto index
+    // name over the 64-byte identifier limit (ERROR 1059, live-proven) —
+    // stays green without this step. The gate script runs the repo
+    // migrations + generated DDL against real MySQL 8.0 in a scratch DB
+    // (exit 0 PASS / 1 FAIL / 2 BLOCKED when no MySQL is reachable).
+    // A BLOCKED result fails the gate: production equivalence cannot be
+    // verified without a reachable MySQL. Configure it with
+    // MYSQL_GATE_HOST/PORT/USER/PASSWORD (see the script's header).
+    ['name' => 'MySQL migration gate', 'cmd' => $php . ' scripts/mysql-migration-gate.php'],
 ];
 
 if ($strict) {
