@@ -144,9 +144,11 @@ JWT::rotateKey('newer-secret-min-32-chars');
 // JWT_PREVIOUS_SECRET so old tokens stay valid during the window.
 // The .env file is updated only when an $envPath is passed, and the
 // previous secret is not persisted there — for grace across processes,
-// set JWT_PREVIOUS_SECRET in the environment. The new secret is not
-// validated by rotateKey() itself; JWT::secret() enforces the strength
-// rules (>= 32 chars, no placeholder) when it is next used.
+// set JWT_PREVIOUS_SECRET in the environment. The new secret is
+// validated by rotateKey() itself, with the same strength rules as
+// JWT::secret() (>= 32 chars, no placeholder): a weak secret throws
+// before any state is mutated, so a bad rotation can never bump the
+// version and brick JWT.
 
 // 3. During verification, both current and previous secrets are tried
 // Decode checks: hash_equals(sign(data, current_secret), signature) ||

@@ -30,7 +30,7 @@ See [AI Coding and MCP](AI_MCP.md) for the complete workflow.
 JWT is the primary authentication mechanism. SiroPHP enforces strict token validation:
 
 - **Algorithm pinning**: The server-configured `JWT_ALGORITHM` (HS256 or RS256) is always used for verification. The `alg` header in the token itself is never trusted. This prevents alg confusion attacks.
-- **Key rotation**: `JWT::rotateKey()` increments `JWT_KEY_VERSION`, switches `JWT_SECRET` to the new secret in-process (`$_ENV`/`$_SERVER`/`putenv`), and records the old secret as `JWT_PREVIOUS_SECRET` so tokens signed with it stay valid during the rotation window. The `.env` file is updated only when an `$envPath` is passed, and the previous secret is **not** persisted there — for grace across processes, set `JWT_PREVIOUS_SECRET` in the environment. The previous secret is only trusted if it passes the same strength rules as `JWT::secret()` (≥ 32 characters, no placeholder) — a short or placeholder previous secret is ignored. (`rotateKey()` itself does not validate the new secret; `JWT::secret()` enforces the strength rules when the secret is next used.)
+- **Key rotation**: `JWT::rotateKey()` increments `JWT_KEY_VERSION`, switches `JWT_SECRET` to the new secret in-process (`$_ENV`/`$_SERVER`/`putenv`), and records the old secret as `JWT_PREVIOUS_SECRET` so tokens signed with it stay valid during the rotation window. The `.env` file is updated only when an `$envPath` is passed, and the previous secret is **not** persisted there — for grace across processes, set `JWT_PREVIOUS_SECRET` in the environment. The previous secret is only trusted if it passes the same strength rules as `JWT::secret()` (≥ 32 characters, no placeholder) — a short or placeholder previous secret is ignored. (`rotateKey()` validates the new secret with the same rule before mutating any state; a weak new secret throws and the version is not bumped.)
 - **JTI blacklist**: Each token carries a unique `jti` (JWT ID). Revoked tokens are stored in `jti_blacklist:*` cache entries and checked at decode time via `JWT::isJtiBlacklisted()`.
 - **Claim validation**: Requires `sub` (user ID), `ver` (token version), `iat`, `exp`, and `type`. Tokens with missing claims are rejected — including a token with no (or an invalid) `iat`. Two leniencies to know: a token whose `exp` is exactly `now` is still accepted (expiry rejects only `exp < now`), and `iss` is set on encode (`APP_URL`, or `siro-api`) but is never checked on decode.
 - **Secret strength**: `JWT::secret()` enforces a minimum 32-character secret and rejects placeholder values.
@@ -149,7 +149,14 @@ requests are rejected with HTTP 419. Stateless (Bearer/API-key) APIs do not
 need CSRF protection — the cookie-based session is what CSRF targets — so do
 not rely on this middleware for them.
 
-Both strategies return HTTP 419 on mismatch.
+Only the session-token strategy exists, and a missing or mismatched
+session token returns HTTP 419. There is no second strategy: the
+unreachable fallback branch in `CsrfMiddleware` (run only when the
+session cannot be started) compares a `csrf_token` cookie the
+framework never sets, so it cannot succeed in practice — and if it
+ever did run, it would accept any request whose cookie and header the
+caller set to the same value, since it only checks that the two match.
+Do not rely on it; treat it as dead code.
 
 ---
 
@@ -339,12 +346,19 @@ blanket — see the scope below):
 - `trace()`: request/response headers, JSON and form-encoded bodies, and
   `query_params` are redacted by key.
 - `request()` / `slowRequest()`: the URL path is written as-is **except**
-  that sensitive query-string values (`token`, `key`, `secret`, `api_key`,
-  `apikey`, `code`) are replaced with `[REDACTED]`. A secret embedded in a
-  path *segment* (not a query value) is not redacted — do not put secrets
-  in URL paths.
-- Free-text `Authorization: Bearer <token>` is redacted as one value
-  (`Authorization: Bearer [REDACTED]`).
+  that sensitive query-string values (`password`, `passwd`, `pass`, `token`,
+  `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `secretkey`,
+  `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`,
+  `credit_card`, `credit-card`, `card_number`, `cvv`, `pin`, `ssn`,
+  `passport`, `session_id`, `sessionid`, `code`) are replaced with
+  `[REDACTED]`. The same redaction applies to `#fragment` key=value pairs
+  and to `;`-separated params. A secret embedded in a path *segment* (not a
+  query value) is not redacted — do not put secrets in URL paths.
+- Free-text `Authorization: <scheme> <credentials>` is redacted as one value
+  for any scheme (`Bearer`, `Basic`, `Digest`, …) — `Authorization: Bearer
+  [REDACTED]`. `Cookie: … session=…` values and space-separated forms such
+  as `secret <value>` / `password is <value>` (token-shaped values) are
+  redacted too.
 
 ### Redacted Fields
 
@@ -352,7 +366,7 @@ blanket — see the scope below):
 |---|---|
 | Body | `password`, `token`, `otp`, `secret`, `credit_card`, `card_number`, `cvv`, `pin`, `ssn`, `passport` |
 | Headers | `authorization`, `cookie`, `x-api-key`, `x-csrf-token`, `session-id` |
-| Query | `token`, `key`, `secret`, `api_key`, `code` |
+| Query | `password`, `passwd`, `pass`, `token`, `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `secretkey`, `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`, `credit_card`, `credit-card`, `card_number`, `cvv`, `pin`, `ssn`, `passport`, `session_id`, `sessionid`, `code` |
 
 ### Methods
 

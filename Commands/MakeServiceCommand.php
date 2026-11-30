@@ -26,6 +26,11 @@ final class MakeServiceCommand implements \Siro\Core\Commands\CommandInterface
             $class .= 'Service';
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($class, 'Service', 'php siro make:service UserService')) {
+            return 1;
+        }
+
         $path = $this->basePath . '/app/Services/' . $class . '.php';
         if (is_file($path) && !$this->confirmOverwrite($this->basePath, $path)) {
             return 1;

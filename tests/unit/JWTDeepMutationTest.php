@@ -612,7 +612,9 @@ final class JWTDeepMutationTest extends TestCase
     public function testRotateKeyNonexistentFileStillWorks(): void
     {
         JWT::setKeyVersion('1');
-        JWT::rotateKey('secret_1234567890_abcdefghijk', '/nonexistent/path.env');
+        // Audit #3 C5: rotateKey() now rejects < 32-char secrets, so
+        // this rotation-mechanics test uses a strong secret.
+        JWT::rotateKey('secret_1234567890_abcdefghijk_00', '/nonexistent/path.env');
         $this->assertSame('2', JWT::getKeyVersion());
     }
 

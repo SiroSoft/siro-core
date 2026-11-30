@@ -26,6 +26,87 @@ registration snippet with `mutating: true` instead of an `isMutating()`
 stub. A tool registered as read-only is trusted as read-only — register
 third-party or unreviewed tools as mutating.
 
+### Other behaviour changes in v1.6.1 (PR #116)
+
+**Silent changes — check before deploying:**
+
+- **AI budget settle floor.** A successful AI call is now charged at
+  least its reserved estimate, even when the provider reports zero or
+  missing usage (Gemini embeddings always report zero; some
+  OpenAI-compatible vendors omit `usage`). Previously such calls were
+  refunded to zero, so the daily token budget was unenforceable
+  against them. If you tuned `daily_token_budget` against the old
+  behaviour, re-check it — calls that used to be free now consume
+  budget. Usage above the estimate is still charged in full; failed
+  calls keep their reservation.
+- **JWT `iat` now required.** Tokens without an `iat` claim (or with a
+  non-numeric / non-positive `iat`) are now rejected. Tokens issued by
+  other issuers without `iat` will stop working — re-issue them with
+  `iat` set. (`exp` exactly equal to `now` is still accepted; `iss`
+  is still never checked on decode.)
+
+**Other changes:**
+
+- `ModelQueryBuilder::has()` throws `RuntimeException('Unsupported SQL
+  operator: ...')` for operators outside `= != <> > >= < <= LIKE NOT
+  LIKE` instead of silently coercing them to `>=` (which returned
+  wrong rows, e.g. `has('pets', '<', 2)` compiled to `COUNT >= 2`).
+- A weak `JWT_PREVIOUS_SECRET` (< 32 chars or a placeholder) is now
+  ignored on rotation instead of trusted — tokens signed with it are
+  rejected. Use a strong previous secret, or re-issue tokens after
+  rotating.
+- `Session::regenerate()` now deletes the old session id on the Redis
+  driver too (previously the old id stayed valid after rotation).
+- AI multi-tool rounds: Anthropic tool results merge into one `user`
+  message and Gemini `functionResponse` parts into one `role:"user"`
+  content per round (previously a 2-tool round produced an invalid
+  message sequence the provider rejected with 400); the legacy
+  `role:"function"` is never sent. OpenAI behaviour is unchanged.
+- Scheduler `withoutOverlapping()` mutex keys are now stable across
+  processes (from `->name('...')`, else the closure's source location,
+  else the command string); closure keys were previously derived from
+  `spl_object_id()`, so the lock could never match across
+  `schedule:run` invocations. String tasks keep their legacy key.
+  Acquisition is now atomic; the mutex is still not released after a
+  run (1440-minute TTL, unchanged).
+- `make:auth` now generates 4 migrations (see `docs/CLI.md`,
+  "make:auth") and merges auth routes into `routes/api.php` instead of
+  overwriting it. Run `php siro migrate` after `make:auth`.
+- `make:crud --force` no longer corrupts `routes/api.php` when the
+  regenerated block is the last one (it previously consumed the `/api`
+  group's closing `});`, leaving the file unparseable).
+
+### Audit #3 fixes in v1.6.1
+
+- **Scheduler mutex keys now distinguish objects by state.** If you
+  schedule closures over objects in a loop (e.g. per-tenant tasks)
+  without `->name()`, each task now correctly gets its own mutex —
+  previously only the first ran. If a bound object exposes no readable
+  state, give the task an explicit `->name()` or it will still share a
+  mutex with other tasks over objects of the same class.
+- **`BudgetTracker::settle()` must pair with `reserve()` on the same
+  instance.** A settle with no matching reservation is now a no-op and
+  over-claims clamp to what was reserved. All in-framework callers
+  already pair them; only custom callers that reserve on one instance
+  and settle on another are affected.
+- **`JWT::rotateKey()` rejects weak new secrets.** Rotating to a
+  < 32-char or placeholder secret now throws instead of bricking auth.
+- **`Queue::push()` validates job names.** Empty/blank/malformed job
+  names and non-JSON-encodable data now throw `InvalidArgumentException`
+  at push time. `Queue::push(..., timeout: N)` still raises N < 30 to
+  30 (now documented).
+- **`make:*` generators reject invalid class names** (digit-leading or
+  PHP reserved words) with exit 1 instead of writing unparseable PHP.
+- **Blueprint auto index names are capped at 64 bytes** (deterministic
+  hash suffix). Use `Blueprint::autoIndexName()` to compute the name
+  for `dropIndex()`/`dropUnique()` on a long auto-named index created
+  after this change.
+- **Embeddings count mismatch now throws.** `embeddings()` throws
+  `AiException` when the provider returns fewer/more vectors than the
+  input count; `GeminiProvider::chat()` translates legacy
+  `role:"function"` messages to the documented `user`/`model` shape.
+  Empty tool args now encode as `"{}"` on the OpenAI wire.
+
 ---
 
 ## v1.5.3 → v1.6.0 (2026-11-29)

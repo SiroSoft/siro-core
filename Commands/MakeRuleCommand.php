@@ -27,6 +27,11 @@ final class MakeRuleCommand implements \Siro\Core\Commands\CommandInterface
             $class .= $suffix;
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($class, 'Rule', 'php siro make:rule Uppercase')) {
+            return 1;
+        }
+
         $path = $this
             ->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Rules' . DIRECTORY_SEPARATOR . $class .
             '.php';

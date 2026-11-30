@@ -40,6 +40,11 @@ final class MakeSeederCommand implements \Siro\Core\Commands\CommandInterface
             $className .= 'Seeder';
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($className, 'Seeder', 'php siro make:seeder UserSeeder')) {
+            return 1;
+        }
+
         $seedDir = $this->basePath . DIRECTORY_SEPARATOR . 'database' . DIRECTORY_SEPARATOR . 'seeds';
         if (!is_dir($seedDir)) {
             mkdir($seedDir, 0775, true);

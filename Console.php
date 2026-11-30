@@ -238,7 +238,7 @@ final class Console
         return [
             'make:auth' => [
                 'handler' => MakeAuthCommand::class,
-                'desc' => 'Generate auth system',
+                'desc' => 'Generate auth system (login, register, middleware, routes, JWT, 4 migrations)',
                 'usage' => 'php siro make:auth',
             ],
             'make:controller' => [
@@ -273,17 +273,19 @@ final class Console
             ],
             'make:crud' => [
                 'handler' => MakeCrudCommand::class,
-                'desc' => 'Full CRUD scaffolding (--simple, --seed, --force)',
-                'usage' => 'php siro make:crud <name> [--simple] [--seed] [--force]',
+                'desc' => 'Full CRUD scaffolding (--simple, --seed, --force, --with-rbac, '
+                    . '--without-service, --without-repository)',
+                'usage' => 'php siro make:crud <name> [--simple] [--seed] [--force] [--with-rbac] '
+                    . '[--without-service] [--without-repository]',
             ],
             'make:agent' => [
                 'handler' => MakeAgentCommand::class,
-                'desc' => 'Generate an AI agent class (G9 A3)',
+                'desc' => 'Generate an AI agent class (G9 A3) [EXPERIMENTAL]',
                 'usage' => 'php siro make:agent <name> [--force]',
             ],
             'make:tool' => [
                 'handler' => MakeToolCommand::class,
-                'desc' => 'Generate an AI tool class (G9 A3)',
+                'desc' => 'Generate an AI tool class (G9 A3) [EXPERIMENTAL]',
                 'usage' => 'php siro make:tool <name> [--mutating] [--force]',
             ],
             'make:test' => [
@@ -718,7 +720,7 @@ final class Console
             ],
             'ai:test-connection' => [
                 'handler' => AiTestConnectionCommand::class,
-                'desc' => 'Test the configured LLM provider connection',
+                'desc' => 'Test the configured LLM provider connection [EXPERIMENTAL]',
                 'usage' => 'php siro ai:test-connection [--provider=openai]',
             ],
             'replay' => [

@@ -22,10 +22,17 @@ final class LoggerInstance implements LoggerInterface
 
     /** @var array{headers: array<int, string>, body: array<int, string>, query: array<int, string>} */
     private array $sanitizeConfig = [
-        'headers' => ['authorization', 'cookie', 'x-api-key', 'api-key', 'apikey', 'x-csrf-token', 'session-id'],
+        // Query list is the body list plus 'code' (auth codes only ever
+        // arrive in query strings). 'code' is deliberately NOT in the body
+        // list: {"code":200} is a status code, not a secret (audit #3 R1B-C1).
+        'headers' => [
+            'authorization', 'cookie', 'x-api-key', 'api-key', 'apikey',
+            'x-csrf-token', 'session-id', 'session_id', 'sessionid',
+        ],
         'body' => [
             'password',
             'passwd',
+            'pass',
             'token',
             'access_token',
             'refresh_token',
@@ -46,9 +53,16 @@ final class LoggerInstance implements LoggerInterface
             'cvv',
             'pin',
             'ssn',
-            'passport'
+            'passport',
+            'session_id',
+            'sessionid'
         ],
-        'query' => ['token', 'key', 'secret', 'api_key', 'apikey', 'code', 'password', 'passwd'],
+        'query' => [
+            'password', 'passwd', 'pass', 'token', 'access_token', 'refresh_token',
+            'otp', 'secret', 'secret_key', 'secretkey', 'api_key', 'apikey', 'api-key',
+            'key', 'auth', 'authorization', 'bearer', 'credit_card', 'credit-card',
+            'card_number', 'cvv', 'pin', 'ssn', 'passport', 'session_id', 'sessionid', 'code',
+        ],
     ];
 
     public function boot(string $basePath): void
@@ -128,13 +142,16 @@ final class LoggerInstance implements LoggerInterface
         ];
 
         if ($traceId !== '') {
-            $parts[] = 'trace:' . $traceId;
+            // Trace IDs, IPs and user agents are caller-supplied and can
+            // embed secrets (audit #3 R1B-C4): sanitize like any other
+            // free text instead of writing them verbatim.
+            $parts[] = 'trace:' . $this->sanitize($traceId);
         }
         if ($ip !== '') {
-            $parts[] = 'ip:' . $ip;
+            $parts[] = 'ip:' . $this->sanitize($ip);
         }
         if ($userAgent !== '') {
-            $parts[] = 'ua:' . $this->escapeLog(mb_substr($userAgent, 0, 60));
+            $parts[] = 'ua:' . mb_substr($this->sanitize($userAgent), 0, 60);
         }
 
         $this->write('request', implode(' | ', $parts));
@@ -227,7 +244,10 @@ final class LoggerInstance implements LoggerInterface
     public function trace(string $traceId, array $data): void
     {
         $data['timestamp'] = date('Y-m-d H:i:s');
-        $data['trace_id'] = $traceId;
+        // The trace id is caller-supplied and is stored in the JSON body:
+        // redact embedded secrets there (the filename keeps the raw id so
+        // the trace stays findable by id). Audit #3 R1B-C4.
+        $data['trace_id'] = $this->redactPatterns($traceId);
 
         if (isset($data['request_headers']) && is_array($data['request_headers'])) {
             /** @var array<string, string> $reqHeaders */
@@ -265,31 +285,44 @@ final class LoggerInstance implements LoggerInterface
         }
 
         $sensitive = [
-            // The Authorization pattern must match `Bearer <token>` as ONE
+            // Digest auth: credentials are spread over comma-separated
+            // key="value" pairs — redact the whole pair sequence, not just
+            // the first token (audit #3 R1B-C2). Must run before the generic
+            // Authorization pattern below.
+            '/(authorization\s*[:=]\s*digest\s+)((?:[a-z][a-z0-9_-]*=(?:"[^"]*"|[^\s,]+)'
+                . '(?:,\s*)?)+)/i' => '$1[REDACTED]',
+            // The Authorization pattern must match `<scheme> <token>` as ONE
             // value (and run before the standalone Bearer pattern): the
             // generic `authorization\s*[:=]` pattern on its own consumes
             // the word `Bearer` as the "value" and leaves the real token
-            // in plaintext (audit #2 R1B N6).
-            '/(authorization\s*[:=]\s*(?:bearer\s+)?)([^\s,;&]+)/i' => '$1[REDACTED]',
-            '/(bearer\s+)([^\s,;&]{8,})/i' => '$1[REDACTED]',
-            '/((?:password|passwd)\s*[:=]\s*["\']?)([^\s,;&"\']{3,})/i' => '$1[REDACTED]',
+            // in plaintext (audit #2 R1B N6). Any scheme, not just Bearer:
+            // Basic carries base64 credentials (audit #3 R1B-C2).
+            '/(authorization\s*[:=]\s*(?:bearer|basic|digest|negotiate|ntlm)?\s*)([^\s,;&]+)/i' => '$1[REDACTED]',
+            // Bare "Bearer <token>" / "Bearer: <token>".
+            '/(bearer\s*[:=]?\s+)([^\s,;&]{8,})/i' => '$1[REDACTED]',
+            // Cookie header: redact a session value, keep other cookies.
+            '/(cookie\s*[:=]\s*(?:.*?;\s*)?session(?:[_-]?ids?)?\s*=\s*)([^\s;,]+)/i' => '$1[REDACTED]',
+            '/((?:passwords?|passwds?|pass)\s*[:=]\s*["\']?)([^\s,;&"\']{3,})/i' => '$1[REDACTED]',
             '/(\bpassword\b)([^"]*?)(\d{3,})/i' => '$1[REDACTED]',
-            '/(((?:access|refresh)[_-]?)?token\s*[:=]\s*["\']?)([^\s,;&"\']{8,})/i' => '$1[REDACTED]',
-            '/(secret(?:[_-]?key)?\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
-            '/(otp\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
-            '/(credit_card|card_number|cvv|ssn|passport)\s*[:=]\s*["\']?([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
-            '/(\bapi[_-]?key\b\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
-            '/(\bkey\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
-            '/(session[_-]?id\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
-            '/"authorization"\s*:\s*"[^"]+"/i' => '"authorization":"[REDACTED]"',
-            '/"(bearer|token|access_token|refresh_token)"\s*:\s*"[^"]{8,}"/i' => '"$1":"[REDACTED]"',
-            '/"(password|passwd|pass)"\s*:\s*"[^"]{3,}"/i' => '"$1":"[REDACTED]"',
-            '/"(secret|secret_key|secretkey|api_key|apikey|apiKey|api-key|key)"\s*:\s*"[^"]{4,}"/i'
+            '/(((?:access|refresh)[_-]?)?tokens?\s*[:=]\s*["\']?)([^\s,;&"\']{8,})/i' => '$1[REDACTED]',
+            '/(secrets?(?:[_-]?keys?)?\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
+            '/(otps?\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
+            '/(credit_cards?|card_numbers?|cvvs?|ssn|passports?)\s*[:=]\s*["\']?([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
+            '/(\bapi[ _-]?keys?\b\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
+            '/(\bkeys?\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
+            '/(session[_-]?ids?\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
+            '/(session\s*=\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
+            '/(auth\s*=\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
+            '/(pins?\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
+            '/"(authorization|auth)"\s*:\s*"[^"]+"/i' => '"$1":"[REDACTED]"',
+            '/"(bearer|tokens?|access_tokens?|refresh_tokens?)"\s*:\s*"[^"]{8,}"/i' => '"$1":"[REDACTED]"',
+            '/"(passwords?|passwds?|pass)"\s*:\s*"[^"]{3,}"/i' => '"$1":"[REDACTED]"',
+            '/"(secrets?|secret_keys?|secretkeys?|api_keys?|apikeys?|apiKeys?|api-keys?|keys?)"\s*:\s*"[^"]{4,}"/i'
                 => '"$1":"[REDACTED]"',
-            '/"(otp|otp_code|otp_secret)"\s*:\s*"[^"]{4,}"/i' => '"$1":"[REDACTED]"',
-            '/"(credit_card|card_number|cvv|cvc|ssn|passport)"\s*:\s*"[^"]{4,}"/i' => '"$1":"[REDACTED]"',
-            '/"(session_id|sessionid)"\s*:\s*"[^"]{4,}"/i' => '"$1":"[REDACTED]"',
-            '/"(refresh_token|access_token)"\s*:\s*"[^"]{8,}"/i' => '"$1":"[REDACTED]"',
+            '/"(otps?|otp_code|otp_secret)"\s*:\s*"[^"]{4,}"/i' => '"$1":"[REDACTED]"',
+            '/"(credit_cards?|card_numbers?|cvv|cvc|ssn|passports?)"\s*:\s*"[^"]{4,}"/i' => '"$1":"[REDACTED]"',
+            '/"(session_ids?|sessionids?)"\s*:\s*"[^"]{4,}"/i' => '"$1":"[REDACTED]"',
+            '/"(pins?)"\s*:\s*"[^"]{4,}"/i' => '"$1":"[REDACTED]"',
             '/\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|3[47][0-9]{13}|6(?:011|5[0-9]{2})[0-9]{12})\b/' =>
                 '[REDACTED-CARD]',
         ];
@@ -318,8 +351,8 @@ final class LoggerInstance implements LoggerInterface
         // Substring gate (no \b): '_' is a word character, so a \b gate never
         // fires on api_key / secret_key / apikey. 'key' as a substring covers
         // api_key, apikey, secret_key and bare key= pairs.
-        $gate = '/password|passwd|secret|token|key|auth|bearer|otp|credit[_-]?card|card[_-]?number'
-            . '|cvv|cvc|ssn|passport|session[_-]?id/i';
+        $gate = '/pass|secret|token|key|auth|bearer|otp|credit[_-]?card|card[_-]?number'
+            . '|cvv|cvc|ssn|passport|session|cookie|basic|digest|pin/i';
         if (!preg_match($gate, $message)) {
             return $message;
         }
@@ -330,7 +363,32 @@ final class LoggerInstance implements LoggerInterface
         $patternList = $patterns['patterns'];
         /** @var array<int, string> $replacementList */
         $replacementList = $patterns['replacements'];
-        return (string) preg_replace($patternList, $replacementList, $message);
+        $redacted = (string) preg_replace($patternList, $replacementList, $message);
+
+        return $this->redactSpaceSeparated($redacted);
+    }
+
+    /**
+     * Space-separated "key value" / "key is value" forms (audit #3 R1B-C2):
+     * `secret <v>`, `api_key <v>`, `password is <v>`, `my api key is <v>`,
+     * `x-api-key <v>`. There is no [: =] delimiter, so only token-shaped
+     * values are redacted: at least 8 chars containing a digit, an uppercase
+     * letter or a non-alphanumeric — plain lowercase prose words
+     * ("password is required") are left alone.
+     */
+    private function redactSpaceSeparated(string $message): string
+    {
+        $pattern = '/\b((?:api[ _-]?keys?|secret(?:[ _-]?keys?)?|passwords?|passwds?|pass|tokens?'
+            . '|auth(?:orization)?|otps?|session(?:[ _-]?ids?)?|pins?|keys?))\s+((?:is\s+)?)(["\']?)'
+            . '([^\s,;&"\']+)\3/i';
+        $out = preg_replace_callback($pattern, static function (array $m): string {
+            $value = $m[4];
+            if (strlen($value) < 8 || !preg_match('/[0-9A-Z_\-]/', $value)) {
+                return $m[0];
+            }
+            return $m[1] . ' ' . $m[2] . $m[3] . '[REDACTED]';
+        }, $message);
+        return $out === null ? $message : $out;
     }
 
     /**
@@ -369,23 +427,45 @@ final class LoggerInstance implements LoggerInterface
      * sensitive-key list as trace `query_params` (audit #2 R1B N5).
      * `request()`/`slowRequest()` used to write the raw path — including
      * `?api_key=…&secret=…` — verbatim to the request/slow logs. The path
-     * itself (and non-sensitive pairs, and any `#fragment`) is preserved
-     * byte-for-byte.
+     * itself is preserved byte-for-byte, except that `#fragment` pairs and
+     * `;`-separated params are redacted the same way (audit #3 R1B-C4) —
+     * a secret in a path *segment* (not a key=value pair) is still not
+     * redacted, so do not put secrets in URL paths.
      */
     private function redactUrl(string $path): string
     {
-        $qPos = strpos($path, '?');
-        if ($qPos === false) {
-            return $path;
+        $fragPos = strpos($path, '#');
+        $fragment = '';
+        $beforeFrag = $path;
+        if ($fragPos !== false) {
+            $fragment = substr($path, $fragPos);
+            $beforeFrag = substr($path, 0, $fragPos);
         }
-        $fragPos = strpos($path, '#', $qPos);
-        $query = $fragPos === false
-            ? substr($path, $qPos + 1)
-            : substr($path, $qPos + 1, $fragPos - $qPos - 1);
-        $suffix = $fragPos === false ? '' : substr($path, $fragPos);
 
+        $qPos = strpos($beforeFrag, '?');
+        if ($qPos === false) {
+            return $beforeFrag . $this->redactFragment($fragment);
+        }
+
+        $redacted = $this->redactPairs(substr($beforeFrag, $qPos + 1), $this->sanitizeConfig['query']);
+
+        return substr($beforeFrag, 0, $qPos + 1) . $redacted . $this->redactFragment($fragment);
+    }
+
+    /**
+     * Redact sensitive key=value pairs inside a `#fragment` (audit #3
+     * R1B-C4): fragments can carry `?api_key=…` or `api_key=…` and were
+     * previously preserved verbatim. A fragment with no `=` is untouched.
+     */
+    private function redactFragment(string $fragment): string
+    {
+        if ($fragment === '' || !str_contains($fragment, '=')) {
+            return $fragment;
+        }
+        $hash = str_starts_with($fragment, '#') ? '#' : '';
+        $body = $hash === '#' ? substr($fragment, 1) : $fragment;
         $redacted = preg_replace_callback(
-            '/(^|&)([^=&\s]+)=([^&]*)/',
+            '/(^|[&;?])([^=&;\s?]+)=([^&;]*)/',
             function (array $m): string {
                 $key = urldecode($m[2]);
                 if ($this->isSensitiveKey($key, $this->sanitizeConfig['query'])) {
@@ -393,13 +473,32 @@ final class LoggerInstance implements LoggerInterface
                 }
                 return $m[0];
             },
-            $query
+            $body
         );
-        if ($redacted === null) {
-            $redacted = $query;
-        }
+        return $hash . ($redacted === null ? $body : $redacted);
+    }
 
-        return substr($path, 0, $qPos + 1) . $redacted . $suffix;
+    /**
+     * Redact sensitive key=value pairs in a `&`- or `;`-separated string
+     * (query strings and form-encoded bodies), preserving the rest
+     * byte-for-byte.
+     *
+     * @param array<int, string> $sensitiveFields
+     */
+    private function redactPairs(string $input, array $sensitiveFields): string
+    {
+        $redacted = preg_replace_callback(
+            '/(^|[&;])([^=&;\s]+)=([^&;]*)/',
+            function (array $m) use ($sensitiveFields): string {
+                $key = urldecode($m[2]);
+                if ($this->isSensitiveKey($key, $sensitiveFields)) {
+                    return $m[1] . $m[2] . '=[REDACTED]';
+                }
+                return $m[0];
+            },
+            $input
+        );
+        return $redacted === null ? $input : $redacted;
     }
 
     /**
@@ -408,20 +507,7 @@ final class LoggerInstance implements LoggerInterface
      */
     private function sanitizeFormBody(string $body): string
     {
-        $redacted = preg_replace_callback(
-            '/(^|&)([^=&\s]+)=([^&]*)/',
-            function (array $m): string {
-                $key = urldecode($m[2]);
-                if ($this->isSensitiveKey($key, $this->sanitizeConfig['body'])) {
-                    return $m[1] . $m[2] . '=[REDACTED]';
-                }
-                return $m[0];
-            },
-            $body
-        );
-        if ($redacted === null) {
-            $redacted = $body;
-        }
+        $redacted = $this->redactPairs($body, $this->sanitizeConfig['body']);
 
         return $this->redactPatterns($redacted);
     }
@@ -506,6 +592,11 @@ final class LoggerInstance implements LoggerInterface
             return false;
         }
 
+        // Plural keys (tokens, apiKeys, passwords, session_ids) match their
+        // singular field: compare singularized tokens (audit #3 R1B-C3).
+        $keyTokens = array_map($this->singularizeToken(...), $keyTokens);
+        $fieldTokens = array_map($this->singularizeToken(...), $fieldTokens);
+
         // Single-token field (e.g. 'key', 'token', 'secret'): any key token equal to it.
         if (count($fieldTokens) === 1) {
             return in_array($fieldTokens[0], $keyTokens, true);
@@ -521,6 +612,29 @@ final class LoggerInstance implements LoggerInterface
             }
         }
         return false;
+    }
+
+    /**
+     * Singularize one field-name token so plural keys match their singular
+     * sensitive field: tokens→token, keys→key, ids→id, passwords→password,
+     * passes→pass. Tokens ending in "ss" (pass, class) or "us" (status) are
+     * left alone, so `pass` never becomes `pas`.
+     */
+    private function singularizeToken(string $token): string
+    {
+        if (str_ends_with($token, 'ies') && strlen($token) > 3) {
+            return substr($token, 0, -3) . 'y';
+        }
+        if (str_ends_with($token, 'ses') && strlen($token) > 3) {
+            return substr($token, 0, -2);
+        }
+        if (str_ends_with($token, 'ss') || str_ends_with($token, 'us')) {
+            return $token;
+        }
+        if (str_ends_with($token, 's') && strlen($token) > 2) {
+            return substr($token, 0, -1);
+        }
+        return $token;
     }
 
     /**

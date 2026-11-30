@@ -30,6 +30,11 @@ final class MakeResourceCommand implements \Siro\Core\Commands\CommandInterface
         }
 
         $class = $this->normalizeResourceClass($name);
+
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($class, 'Resource', 'php siro make:resource UserResource')) {
+            return 1;
+        }
         $path = $this
             ->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Resources' . DIRECTORY_SEPARATOR .
             $class . '.php';

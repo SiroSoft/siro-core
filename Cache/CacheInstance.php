@@ -172,10 +172,33 @@ final class CacheInstance implements CacheInterface
         return $this->driver;
     }
 
+    /**
+     * The process-wide shared connection, if one was created. No reconnect
+     * and no fork check — lets drivers that were handed this exact object
+     * tell a shared connection apart from an injected one.
+     */
+    public static function sharedRedis(): ?\Redis
+    {
+        return self::$sharedRedis;
+    }
+
     public static function getRedisConnection(): ?\Redis
     {
         if (self::$sharedRedis !== null) {
-            return self::$sharedRedis;
+            if (self::$sharedRedisPid === getmypid()) {
+                return self::$sharedRedis;
+            }
+            // Forked child: the inherited socket is shared with the parent,
+            // so parent and child read each other's replies (crossed SETNX
+            // results, "read error on connection"). Close our copy of the
+            // descriptor — the parent's own descriptor stays open — and
+            // reconnect on a fresh socket below.
+            try {
+                self::$sharedRedis->close();
+            } catch (\Throwable) {
+            }
+            self::$sharedRedis = null;
+            self::$sharedRedisPid = null;
         }
 
         if (!class_exists(\Redis::class)) {
@@ -205,6 +228,7 @@ final class CacheInstance implements CacheInterface
             }
 
             self::$sharedRedis = $redis;
+            self::$sharedRedisPid = (int) getmypid();
             return self::$sharedRedis;
         } catch (\Throwable) {
             return null;
@@ -222,4 +246,5 @@ final class CacheInstance implements CacheInterface
     }
 
     private static ?\Redis $sharedRedis = null;
+    private static ?int $sharedRedisPid = null;
 }

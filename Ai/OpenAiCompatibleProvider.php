@@ -193,6 +193,7 @@ final class OpenAiCompatibleProvider extends AbstractProvider
             );
             $vectors[] = $vector;
         }
+        $this->requireEmbeddingCount($vectors, count($texts));
 
         $usage = $data['usage'] ?? [];
         $model = isset($data['model']) && is_string($data['model']) ? $data['model'] : $this->model;

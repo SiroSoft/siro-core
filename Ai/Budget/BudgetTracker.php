@@ -45,6 +45,16 @@ final class BudgetTracker
     /** @var callable(): \DateTimeImmutable */
     private $clock;
 
+    /**
+     * Tokens this instance has reserved and not yet settled, in
+     * token units. {@see reserve()} adds to it; {@see settle()}
+     * consumes from it (clamped — see settle()). It is deliberately
+     * per-instance, not in the store file: the store file is shared
+     * across processes, but a reservation only ever settles on the
+     * instance that made it.
+     */
+    private int $outstandingReserved = 0;
+
     public function __construct(int $dailyLimit = 100000, ?string $storePath = null, ?callable $clock = null)
     {
         $this->dailyLimit = max(0, $dailyLimit);
@@ -84,6 +94,9 @@ final class BudgetTracker
             $state['used'] = $state['used'] + $tokens;
             return $state;
         });
+        // Only after the atomic admission succeeded: a rejected
+        // reserve records nothing and settles nothing.
+        $this->outstandingReserved += $tokens;
     }
 
     /**
@@ -100,11 +113,32 @@ final class BudgetTracker
      * excess is recorded and the next reserve() will block. A failed
      * provider call never reaches settle(), so its reservation stands.
      *
+     * The settlement is checked against this instance's own
+     * outstanding reservations (audit #3 R1B C8): settle() only ever
+     * reconciles tokens this instance previously reserved. The
+     * claimed reservation is clamped to the outstanding total, and a
+     * settle() with no matching reservation is a no-op — it can
+     * neither mint tokens (`settle(-5, 100)` on a fresh tracker used
+     * to add 100) nor under-charge by over-claiming
+     * (`reserve(10)` + `settle(100, 500)` used to charge 410 instead
+     * of 500). Each settled reservation is consumed, so settling the
+     * same reservation twice cannot double-charge. The ledger is
+     * per-instance; the counter itself stays in the shared store
+     * file. All in-framework callers (Agent, ChatSession) reserve
+     * and settle on the same instance, so this holds for every real
+     * call path. A caller that reserves on one instance and settles
+     * on another will see the settle ignored — reserve and settle
+     * must be paired on one tracker.
+     *
      * @param array{total_tokens?: int} $usage
      */
     public function settle(int $reservedTokens, array $usage): void
     {
-        $reserved = max(0, $reservedTokens);
+        $reserved = min(max(0, $reservedTokens), $this->outstandingReserved);
+        if ($reserved <= 0) {
+            return;
+        }
+        $this->outstandingReserved -= $reserved;
         $actual = max($reserved, max(0, (int) ($usage['total_tokens'] ?? 0)));
         $this->updateState(static function (array $state) use ($reserved, $actual): array {
             $state['used'] = max(0, $state['used'] + $actual - $reserved);
@@ -137,6 +171,7 @@ final class BudgetTracker
     public function reset(): void
     {
         $today = $this->today();
+        $this->outstandingReserved = 0;
         $this->updateState(static fn (array $state): array => ['date' => $today, 'used' => 0]);
     }
 

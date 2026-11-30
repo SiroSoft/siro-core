@@ -180,6 +180,32 @@ final class NewCommand implements \Siro\Core\Commands\CommandInterface
                     break;
                 }
             }
+
+            // Audit #3 R1C-C8: runtime/data files never belong in a fresh
+            // scaffold, wherever they live in the tree — a stray root
+            // `db.sqlite` used to be cloned into the new project.
+            $relativeLower = strtolower($relative);
+            foreach (
+                ['.sqlite', '.sqlite3', '.db', '.sqlite-journal', '.sqlite-wal', '.sqlite-shm', '.log'] as $suffix
+            ) {
+                if (str_ends_with($relativeLower, $suffix)) {
+                    $skip = true;
+                    break;
+                }
+            }
+            // storage/ is runtime-writable (caches, uploads, rate limits,
+            // backups, ...); only authored translations under storage/lang
+            // are template content. The storage dirs themselves are created
+            // by SKELETON_DIRS and their .gitkeep files after the copy.
+            $storagePrefix = 'storage' . DIRECTORY_SEPARATOR;
+            $storageLangPrefix = $storagePrefix . 'lang' . DIRECTORY_SEPARATOR;
+            if (
+                !$skip && str_starts_with($relativeLower, $storagePrefix)
+                && !str_starts_with($relativeLower, $storageLangPrefix)
+            ) {
+                $skip = true;
+            }
+
             if ($skip) {
                 continue;
             }
@@ -193,7 +219,6 @@ final class NewCommand implements \Siro\Core\Commands\CommandInterface
                 if ($content === false) {
                     continue;
                 }
-                $relativeLower = strtolower($relative);
                 if ($relativeLower === 'composer.json') {
                     // Keep the composer package name valid (vendor/name). Only
                     // rewrite description references, never the "name" field.

@@ -41,6 +41,39 @@ final class Queue
     /** @var array<string, true> Whitelist of allowed job classes */
     private static array $allowedJobs = [];
 
+    /**
+     * Validate a job name for push(). Throws on empty, blank, or malformed
+     * names: such a job can never resolve to a class, so accepting it only
+     * creates a poison job that burns attempts, lands in failed_jobs, and
+     * gets re-queued forever by retryFailed().
+     */
+    private static function validateJobName(string $job): void
+    {
+        if (trim($job) === '') {
+            throw new \InvalidArgumentException('Queue job name must not be empty.');
+        }
+        if (!preg_match('/^\\\\?[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff\\\\]*$/', $job)) {
+            throw new \InvalidArgumentException(
+                "Queue job name '{$job}' is not a valid job class name. " .
+                'Use a fully-qualified class name.'
+            );
+        }
+    }
+
+    /**
+     * Same shape check as validateJobName(), but non-throwing: used by
+     * retryFailed() to decide whether a failed row may be re-queued at all.
+     * A row that fails this check is left in failed_jobs (never deleted,
+     * never re-queued) so the poison cycle cannot restart.
+     */
+    private static function isRetryableJobName(string $job): bool
+    {
+        if (trim($job) === '') {
+            return false;
+        }
+        return preg_match('/^\\\\?[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff\\\\]*$/', $job) === 1;
+    }
+
     /** Register a job class as allowed for queue processing */
     public static function registerJob(string $jobClass): void
     {
@@ -247,14 +280,30 @@ final class Queue
     private const DEFAULT_PRIORITY = 0;
 
     /**
+     * Minimum job timeout in seconds. Values below this are raised to 30.
+     * The floor keeps the worker's claim lock (which lasts for the timeout)
+     * long enough that a job cannot be immediately re-picked by another
+     * worker while the first is still running it.
+     */
+    private const MIN_TIMEOUT = 30;
+
+    /**
      * Push a job onto the queue.
      *
-     * @param string $job Fully-qualified class name with handle() method
-     * @param mixed $data Data passed to the job's handle() method
+     * @param string $job Fully-qualified class name with handle() method.
+     *   Must not be empty and must look like a PHP class name; an empty,
+     *   blank, or malformed job name is rejected with InvalidArgumentException
+     *   instead of creating a poison job that can never succeed.
+     * @param mixed $data Data passed to the job's handle() method. Must be
+     *   JSON-encodable; non-encodable data (e.g. invalid UTF-8, INF) is
+     *   rejected with InvalidArgumentException instead of being silently dropped.
      * @param int $delay Seconds to delay before making available
      * @param int $priority Higher priority jobs run first (default 0)
      * @param int $maxAttempts Maximum retry attempts (default 3)
-     * @param int $timeout Max execution time in seconds (default 120)
+     * @param int $timeout Max execution time in seconds (default 120).
+     *   Minimum 30 seconds: smaller values are raised to 30 (see MIN_TIMEOUT).
+     *   The timeout is a claim/deadline hint, not a hard interrupt — a
+     *   running job is not stopped mid-execution when it expires.
      */
     public static function push(
         string $job,
@@ -265,11 +314,18 @@ final class Queue
         int $timeout = self::DEFAULT_TIMEOUT,
     ): void {
         self::ensureBuiltinJobsRegistered();
+        self::validateJobName($job);
 
         // Attach source trace ID if available
         $traceId = \Siro\Core\Response::getRequestTraceId();
         if ($traceId !== '' && is_array($data)) {
             $data['_source_trace_id'] = $traceId;
+        }
+
+        if (json_encode($data, JSON_UNESCAPED_UNICODE) === false) {
+            throw new \InvalidArgumentException(
+                'Queue job data must be JSON-encodable.'
+            );
         }
 
         if (self::$faked) {
@@ -285,7 +341,7 @@ final class Queue
                     'data' => $data,
                     'attempts' => 0,
                     'max_attempts' => max(1, $maxAttempts),
-                    'timeout' => max(30, $timeout),
+                    'timeout' => max(self::MIN_TIMEOUT, $timeout),
                     'created_at' => date('Y-m-d H:i:s'),
                 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                 if (!is_string($payload)) {
@@ -307,7 +363,7 @@ final class Queue
             'attempts' => 0,
             'max_attempts' => max(1, $maxAttempts),
             'priority' => $priority,
-            'timeout' => max(30, $timeout),
+            'timeout' => max(self::MIN_TIMEOUT, $timeout),
             'available_at' => time() + max(0, $delay),
             'created_at' => date('Y-m-d H:i:s'),
         ];
@@ -452,7 +508,30 @@ final class Queue
 
         $decoded = json_decode($raw, true);
         if (!is_array($decoded)) {
-            return false;
+            // Malformed payload: never silently drop it. Log loudly, record
+            // it in failed_jobs for inspection, and keep the raw bytes on a
+            // dead-letter list so nothing is lost. A payload was consumed,
+            // so this is not an empty queue — report true.
+            Logger::error(
+                'Malformed queue payload: invalid JSON — moved to dead-letter queue ' .
+                'siro:queue:default:dead'
+            );
+            try {
+                Database::execute(
+                    "INSERT INTO failed_jobs (job, data, error, failed_at) VALUES (:job, :data, :error, :failed_at)",
+                    [
+                        'job' => '',
+                        'data' => $raw,
+                        'error' => 'Malformed queue payload: invalid JSON',
+                        'failed_at' => date('Y-m-d H:i:s'),
+                    ]
+                );
+            } catch (Throwable) {
+                // Redis-only workers may have no database/failed_jobs table;
+                // the dead-letter key below remains the durable record.
+            }
+            $redis->deadLetter('default', $raw);
+            return true;
         }
 
         /** @var array<string, mixed> $decoded */
@@ -717,6 +796,11 @@ final class Queue
                 $count = 0;
                 foreach ($rows as $row) {
                     $jobName = is_string($row['job'] ?? null) ? $row['job'] : '';
+                    if (!self::isRetryableJobName($jobName)) {
+                        // Leave the row in failed_jobs: re-queueing an
+                        // empty/invalid job would restart the poison cycle.
+                        continue;
+                    }
                     self::push(
                         $jobName,
                         self::decodeJobData($row['data'] ?? null),
@@ -738,6 +822,11 @@ final class Queue
             }
 
             $jobName = is_string($row['job'] ?? null) ? $row['job'] : '';
+            if (!self::isRetryableJobName($jobName)) {
+                // Keep the row: re-queueing an empty/invalid job would
+                // restart the poison cycle (push -> work -> failed -> retry).
+                return false;
+            }
             self::push(
                 $jobName,
                 self::decodeJobData($row['data'] ?? null),

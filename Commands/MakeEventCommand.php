@@ -39,6 +39,11 @@ final class MakeEventCommand implements \Siro\Core\Commands\CommandInterface
             $className .= 'Event';
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($className, 'Event', 'php siro make:event UserCreated')) {
+            return 1;
+        }
+
         $eventsDir = $this->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Events';
         if (!is_dir($eventsDir)) {
             mkdir($eventsDir, 0775, true);

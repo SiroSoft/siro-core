@@ -102,13 +102,13 @@ php siro --version          # Show version (1.5.0)
 
 | Command | Description | Usage |
 |---|---|---|
-| `make:auth` | Generate full auth system (login, register, middleware, routes, JWT config) | `php siro make:auth` |
+| `make:auth` | Generate full auth system (login, register, middleware, routes, JWT config) — plus 4 migrations, see below | `php siro make:auth` |
 | `make:controller` | Generate controller class | `php siro make:controller <name>` |
 | `make:model` | Generate Eloquent-style model | `php siro make:model <name>` |
 | `make:migration` | Generate database migration | `php siro make:migration <name>` |
 | `make:crud` | Full CRUD with model, migration, repository, service, controller, resource, routes, and feature test | `php siro make:crud <name> [--simple] [--seed] [--force] [--with-rbac] [--without-service] [--without-repository]` |
-| `make:agent` | Generate an AI agent class (G9) | `php siro make:agent <name> [--force]` |
-| `make:tool` | Generate an AI tool class (G9) | `php siro make:tool <name> [--mutating] [--force]` |
+| `make:agent` | Generate an AI agent class (G9) **[EXPERIMENTAL]** | `php siro make:agent <name> [--force]` |
+| `make:tool` | Generate an AI tool class (G9) **[EXPERIMENTAL]** | `php siro make:tool <name> [--mutating] [--force]` |
 | `make:service` | Generate service class | `php siro make:service <name>` |
 | `make:repository` | Generate repository class | `php siro make:repository <name>` |
 | `make:resource` | Generate API resource transformer | `php siro make:resource <name>` |
@@ -147,6 +147,29 @@ php siro make:openapi --with-swagger         # Generate Swagger UI docs
 php siro make:apikey "External App" read,write 365
 php siro make:oauth-client "Mobile App" --public --redirect-uri=myapp://callback --grants=authorization_code --scopes=read,write
 ```
+
+### `make:auth` — the 4 migrations it creates
+
+`make:auth` scaffolds the auth system **and** the database tables it
+needs. On a fresh app it generates exactly 4 migrations (strictly
+increasing timestamps, so they run in this order), then tells you to
+run `php siro migrate`:
+
+| Migration | What it creates |
+|---|---|
+| `*_create_users_table.php` | `users` — `id`, `name`, `email` (unique), `password`, `status`, `token_version`, `login_attempts`, `locked_until`, timestamps |
+| `*_create_refresh_tokens_table.php` | `refresh_tokens` — `jti` (unique), `user_id`, `revoked`, `expires_at` |
+| `*_add_auth_fields_to_users_table.php` | Adds to `users`: `email_verified_at`, `verification_token`, `password_reset_token`, `password_reset_expires_at` |
+| `*_create_jobs_table.php` | `jobs` + `failed_jobs` — the queue tables, so `Queue::push()` works out of the box |
+
+It also generates `AuthController`, the `User` model, `UserService` /
+`RefreshTokenService`, and merges the auth routes into
+`routes/api.php` (existing routes are preserved). Re-running
+`make:auth` skips any migration that already exists (matched by
+filename and content) and duplicates nothing — but if your app
+already has a `users` table from another migration, the
+`create_users_table` file is still skipped and only the missing ones
+are generated.
 
 ---
 
@@ -291,6 +314,11 @@ php siro schedule:list                    # Show tasks, cron expression, next ru
 > Notes: `queue:work --sleep` defaults to 3s when idle (same as Laravel).
 > `--tries=N` overrides the per-job max attempts at work-time for both the
 > db and redis drivers (it does not rewrite the stored value).
+> Job timeouts: `Queue::push(..., timeout: N)` has a **minimum of 30 seconds** —
+> smaller values are raised to 30, so the worker's claim lock (which lasts for
+> the timeout) outlives a single attempt and the job is not immediately
+> re-picked by another worker. The timeout is a claim/deadline hint, not a
+> hard interrupt of a running job.
 
 ---
 
@@ -340,7 +368,7 @@ php siro deploy --init                    # First-time deploy setup
 | `route:rules` | Show validation rules for all routes | `php siro route:rules` |
 | `trace:list` | List recent request traces | `php siro trace:list [--limit=20]` |
 | `rate:status` | Rate limiter dashboard | `php siro rate:status` |
-| `ai:test-connection` | Test the configured LLM provider connection (G9) | `php siro ai:test-connection [--provider=openai]` |
+| `ai:test-connection` | Test the configured LLM provider connection (G9) **[EXPERIMENTAL]** | `php siro ai:test-connection [--provider=openai]` |
 | `replay` | Replay the last trace (or by ID), risk-aware | `php siro replay [trace_id] [--force] [--edit] [--diff] [--dry-run]` |
 | `runtime` | Siro Runtime manager (install, switch, list) | `php siro runtime [action] [name]` |
 | `db` | Database manager (init, start, stop) | `php siro db [action] [--mysql] [--mysql-official]` |
