@@ -267,9 +267,19 @@ final class ModelQueryBuilder extends QueryBuilder
      * Examples:
      *   User::has('posts')              -> EXISTS (SELECT 1 FROM posts WHERE ...)
      *   User::has('posts', '>=', 3)     -> (SELECT COUNT(*) FROM posts WHERE ...) >= 3
+     *
+     * The operator is validated verbatim through SqlCompiler::normalizeOperator()
+     * (allow-list: =, !=, <>, >, >=, <, <=, LIKE, NOT LIKE). Any other operator
+     * throws RuntimeException('Unsupported SQL operator: ...') instead of being
+     * silently rewritten.
      */
     public function has(string $relation, string $operator = '>=', int $count = 1, string $boolean = 'AND'): static
     {
+        // Validate up front so an unsupported operator throws even for the
+        // EXISTS fast path below, and so the fast-path check sees the
+        // canonical operator.
+        $operator = (new SqlCompiler())->normalizeOperator($operator);
+
         $segments = explode('.', $relation);
         $model = $this->newModelInstance();
         $currentTable = $model->getTable();
@@ -308,12 +318,10 @@ final class ModelQueryBuilder extends QueryBuilder
         $qb = $relQuery;
         $qb->whereRaw($cond);
         [$subSql, $subBindings] = $qb->toCompiled();
-        $disallowed = ['!=', '<>'];
-        $safeOp = in_array($operator, $disallowed, true) ? $operator : '>=';
         $this->wheres[] = [
             'type' => 'raw',
             'boolean' => $boolean === 'OR' ? 'OR' : 'AND',
-            'sql' => '(SELECT COUNT(*) FROM (' . $subSql . ') AS siro_has_count) ' . $safeOp . ' ' . $count,
+            'sql' => '(SELECT COUNT(*) FROM (' . $subSql . ') AS siro_has_count) ' . $operator . ' ' . $count,
             'bindings' => $subBindings,
         ];
         return $this;
