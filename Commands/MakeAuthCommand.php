@@ -48,16 +48,195 @@ final class MakeAuthCommand implements \Siro\Core\Commands\CommandInterface
             mkdir($migrationDir, 0775, true);
         }
 
-        $refreshTokenMigration = $migrationDir . DIRECTORY_SEPARATOR . date('YmdHis', time()) .
-            '_create_refresh_tokens_table.php';
-        $this->write('Generated: database/migrations/..._create_refresh_tokens_table.php');
-        file_put_contents($refreshTokenMigration, $this->refreshTokenMigrationTemplate());
-        sleep(1);
+        $files = $this->scanMigrationFiles($migrationDir);
+        $taken = [];
+        foreach ($files as $file) {
+            $taken[$file['name']] = true;
+        }
+        // One base timestamp, strictly increasing offsets: create_users must
+        // sort before add_auth_fields (migrate runs files in filename order).
+        // If a create-users migration already exists, new files use ITS
+        // timestamp format and start after ITS timestamp: make:migration
+        // writes Y_m_d_His names, which sort after YmdHis names, so a plain
+        // add_auth_fields file would otherwise run before it.
+        [$format, $base] = $this->timestampPlan($this->existingCreateUsersFilename($files));
+        $offset = 0;
 
-        $verifyMigration = $migrationDir . DIRECTORY_SEPARATOR . date('YmdHis', time()) .
-            '_add_auth_fields_to_users_table.php';
-        $this->write('Generated: database/migrations/..._add_auth_fields_to_users_table.php');
-        file_put_contents($verifyMigration, $this->authFieldsMigrationTemplate());
+        if (!$this->hasCreateUsersMigration($files)) {
+            $filename = $this->nextMigrationFilename($taken, $base, $offset, 'create_users_table', $format);
+            file_put_contents($migrationDir . DIRECTORY_SEPARATOR . $filename, $this->createUsersMigrationTemplate());
+            $this->write('Generated: database/migrations/..._create_users_table.php');
+        } else {
+            $this->write('Exists: database/migrations/..._create_users_table.php (skipped)');
+        }
+
+        if (!$this->hasRefreshTokensMigration($files)) {
+            $filename = $this->nextMigrationFilename($taken, $base, $offset, 'create_refresh_tokens_table', $format);
+            file_put_contents($migrationDir . DIRECTORY_SEPARATOR . $filename, $this->refreshTokenMigrationTemplate());
+            $this->write('Generated: database/migrations/..._create_refresh_tokens_table.php');
+        } else {
+            $this->write('Exists: database/migrations/..._create_refresh_tokens_table.php (skipped)');
+        }
+
+        if (!$this->hasAuthFieldsMigration($files)) {
+            $filename = $this->nextMigrationFilename($taken, $base, $offset, 'add_auth_fields_to_users_table', $format);
+            file_put_contents($migrationDir . DIRECTORY_SEPARATOR . $filename, $this->authFieldsMigrationTemplate());
+            $this->write('Generated: database/migrations/..._add_auth_fields_to_users_table.php');
+        } else {
+            $this->write('Exists: database/migrations/..._add_auth_fields_to_users_table.php (skipped)');
+        }
+
+        if (!$this->hasJobsMigration($files)) {
+            $filename = $this->nextMigrationFilename($taken, $base, $offset, 'create_jobs_table', $format);
+            file_put_contents($migrationDir . DIRECTORY_SEPARATOR . $filename, $this->jobsMigrationTemplate());
+            $this->write('Generated: database/migrations/..._create_jobs_table.php');
+        } else {
+            $this->write('Exists: database/migrations/..._create_jobs_table.php (skipped)');
+        }
+    }
+
+    /** @return array<int, array{name: string, content: string}> */
+    private function scanMigrationFiles(string $migrationDir): array
+    {
+        $files = [];
+        foreach (glob($migrationDir . DIRECTORY_SEPARATOR . '*.php') ?: [] as $path) {
+            $content = file_get_contents($path);
+            $files[] = ['name' => basename($path), 'content' => is_string($content) ? $content : ''];
+        }
+
+        return $files;
+    }
+
+    /**
+     * Next unused timestamped migration filename. Offsets strictly increase
+     * so files generated in one run sort in generation order.
+     *
+     * @param array<string, bool> $taken Basenames already present or generated.
+     */
+    private function nextMigrationFilename(
+        array &$taken,
+        int $base,
+        int &$offset,
+        string $suffix,
+        string $format
+    ): string {
+        do {
+            $filename = date($format, $base + $offset) . '_' . $suffix . '.php';
+            $offset++;
+        } while (isset($taken[$filename]));
+        $taken[$filename] = true;
+
+        return $filename;
+    }
+
+    /** @param array<int, array{name: string, content: string}> $files */
+    private function existingCreateUsersFilename(array $files): ?string
+    {
+        foreach ($files as $file) {
+            if (str_ends_with($file['name'], '_create_users_table.php')) {
+                return $file['name'];
+            }
+            if (str_contains($file['content'], "Schema::create('users'")) {
+                return $file['name'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Timestamp format + base epoch for this run's migrations.
+     *
+     * @return array{0: string, 1: int} [date() format, base epoch]
+     */
+    private function timestampPlan(?string $createUsersName): array
+    {
+        $base = time();
+        $format = 'YmdHis';
+        if ($createUsersName === null) {
+            return [$format, $base];
+        }
+
+        $epoch = false;
+        if (preg_match('/^(\d{4})_(\d{2})_(\d{2})_(\d{2})(\d{2})(\d{2})_/', $createUsersName, $m) === 1) {
+            $format = 'Y_m_d_His';
+            $epoch = strtotime("{$m[1]}-{$m[2]}-{$m[3]} {$m[4]}:{$m[5]}:{$m[6]}");
+        } elseif (preg_match('/^(\d{14})_/', $createUsersName, $m) === 1) {
+            $parsed = \DateTimeImmutable::createFromFormat('YmdHis', $m[1]);
+            $epoch = $parsed === false ? false : $parsed->getTimestamp();
+        }
+
+        if ($epoch !== false) {
+            $base = max($base, $epoch + 1);
+        }
+
+        return [$format, $base];
+    }
+
+    /** @param array<int, array{name: string, content: string}> $files */
+    private function hasCreateUsersMigration(array $files): bool
+    {
+        foreach ($files as $file) {
+            if (str_ends_with($file['name'], '_create_users_table.php')) {
+                return true;
+            }
+            if (str_contains($file['content'], "Schema::create('users'")) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<int, array{name: string, content: string}> $files */
+    private function hasRefreshTokensMigration(array $files): bool
+    {
+        foreach ($files as $file) {
+            if (str_ends_with($file['name'], '_create_refresh_tokens_table.php')) {
+                return true;
+            }
+            if (str_contains($file['content'], "Schema::create('refresh_tokens'")) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<int, array{name: string, content: string}> $files */
+    private function hasAuthFieldsMigration(array $files): bool
+    {
+        foreach ($files as $file) {
+            if (str_ends_with($file['name'], '_add_auth_fields_to_users_table.php')) {
+                return true;
+            }
+            if (
+                str_contains($file['content'], "Schema::table('users'")
+                && str_contains($file['content'], 'verification_token')
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<int, array{name: string, content: string}> $files */
+    private function hasJobsMigration(array $files): bool
+    {
+        foreach ($files as $file) {
+            if (str_ends_with($file['name'], '_create_jobs_table.php')) {
+                return true;
+            }
+            if (str_contains($file['content'], "Schema::create('jobs'")) {
+                return true;
+            }
+            if (str_contains($file['content'], 'CREATE TABLE IF NOT EXISTS jobs')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function generateAuthController(): void
@@ -130,16 +309,102 @@ final class MakeAuthCommand implements \Siro\Core\Commands\CommandInterface
             mkdir($dir, 0775, true);
         }
 
-        if (is_file($path)) {
-            $existing = (string) file_get_contents($path);
-            if (str_contains($existing, 'AuthController')) {
-                $this->write('Exists: routes/api.php (already has auth routes)');
-                return;
+        if (!is_file($path)) {
+            file_put_contents($path, $this->routesTemplate());
+            $this->write('Updated: routes/api.php');
+            return;
+        }
+
+        $existing = (string) file_get_contents($path);
+        if (str_contains($existing, 'AuthController')) {
+            $this->write('Exists: routes/api.php (already has auth routes)');
+            return;
+        }
+
+        // Merge: never overwrite existing routes. Keep the file as-is, add any
+        // missing imports, and append the auth group at the end.
+        $routerExpr = str_contains($existing, '$app->router')
+            ? '$app->router'
+            : (str_contains($existing, '$router->') ? '$router' : '$app->router');
+
+        $merged = $existing;
+        foreach (
+            [
+                'App\\Controllers\\AuthController',
+                'Siro\\Core\\Middleware\\CorsMiddleware',
+                'Siro\\Core\\Middleware\\JsonMiddleware',
+            ] as $fqcn
+        ) {
+            if (!str_contains($merged, $fqcn)) {
+                $merged = $this->insertUseStatement($merged, $fqcn);
             }
         }
 
-        file_put_contents($path, $this->routesTemplate());
-        $this->write('Updated: routes/api.php');
+        $merged = rtrim($merged) . "\n\n" . $this->authRoutesBlock($routerExpr) . "\n";
+        file_put_contents($path, $merged);
+        $this->write('Updated: routes/api.php (auth routes added, existing routes preserved)');
+    }
+
+    /**
+     * Insert a `use` statement after the declare line (or after `<?php` when
+     * there is none). Routes files have no namespace, so placement among the
+     * other imports does not matter.
+     */
+    private function insertUseStatement(string $content, string $fqcn): string
+    {
+        $use = 'use ' . $fqcn . ';';
+        $lines = explode("\n", $content);
+        $insertAt = 0;
+        foreach ($lines as $i => $line) {
+            $trimmed = trim($line);
+            if (str_starts_with($trimmed, 'declare(')) {
+                $insertAt = $i + 1;
+                break;
+            }
+            if (str_starts_with($trimmed, '<?php')) {
+                $insertAt = $i + 1;
+            }
+        }
+        array_splice($lines, $insertAt, 0, [$use]);
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * The auth `/api` group from the full template, as a standalone block
+     * that can be appended to an existing routes file.
+     */
+    private function authRoutesBlock(string $routerExpr): string
+    {
+        $block = <<<'PHP'
+__ROUTER__->group('/api', [CorsMiddleware::class], function (\Siro\Core\Router $router): void {
+    $router->post('/auth/register', [AuthController::class, 'register'])
+        ->middleware([JsonMiddleware::class, 'throttle:30,1']);
+
+    $router->post('/auth/login', [AuthController::class, 'login'])
+        ->middleware([JsonMiddleware::class, 'throttle:60,1']);
+
+    $router->post('/auth/refresh', [AuthController::class, 'refresh'])
+        ->middleware([JsonMiddleware::class, 'throttle:30,1']);
+
+    $router->post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])
+        ->middleware([JsonMiddleware::class, 'throttle:10,1']);
+
+    $router->post('/auth/reset-password', [AuthController::class, 'resetPassword'])
+        ->middleware([JsonMiddleware::class, 'throttle:10,1']);
+
+    $router->post('/auth/verify-email', [AuthController::class, 'verifyEmail'])
+        ->middleware([JsonMiddleware::class, 'throttle:10,1']);
+
+    $router->get('/auth/me', [AuthController::class, 'me'])
+        ->middleware(['auth', 'throttle:120,1']);
+
+    $router->post('/auth/logout', [AuthController::class, 'logout'])
+        ->middleware(['auth', 'throttle:60,1']);
+});
+PHP;
+
+        return str_replace('__ROUTER__', $routerExpr, $block);
     }
 
     private function controllerTemplate(): string
@@ -737,6 +1002,86 @@ $app->router->group('/api', [CorsMiddleware::class], function (\Siro\Core\Router
     $router->post('/auth/logout', [AuthController::class, 'logout'])
         ->middleware(['auth', 'throttle:60,1']);
 });
+PHP;
+    }
+
+    private function createUsersMigrationTemplate(): string
+    {
+        return <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+use Siro\Core\Schema;
+use Siro\Core\DB\Blueprint;
+
+return new class
+{
+    public function up(): void
+    {
+        Schema::create('users', function (Blueprint $t) {
+            $t->id();
+            $t->string('name');
+            $t->string('email')->unique();
+            $t->string('password');
+            $t->smallint('status')->default(1);
+            $t->integer('token_version')->default(1);
+            $t->integer('login_attempts')->default(0);
+            $t->timestamp('locked_until')->nullable();
+            $t->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::drop('users');
+    }
+};
+PHP;
+    }
+
+    private function jobsMigrationTemplate(): string
+    {
+        return <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+use Siro\Core\Schema;
+use Siro\Core\DB\Blueprint;
+
+return new class
+{
+    public function up(): void
+    {
+        Schema::create('jobs', function (Blueprint $t) {
+            $t->id();
+            $t->string('job');
+            $t->text('data');
+            $t->integer('attempts')->default(0);
+            $t->integer('max_attempts')->default(3);
+            $t->integer('priority')->default(0);
+            $t->integer('timeout')->default(120);
+            $t->bigint('available_at')->default(0);
+            $t->bigint('locked_until')->nullable();
+            $t->timestamp('created_at')->useCurrent();
+        });
+
+        Schema::create('failed_jobs', function (Blueprint $t) {
+            $t->id();
+            $t->string('job');
+            $t->text('data');
+            $t->text('error');
+            $t->timestamp('failed_at')->useCurrent();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::drop('failed_jobs');
+        Schema::drop('jobs');
+    }
+};
 PHP;
     }
 
