@@ -359,7 +359,17 @@ final class Post161CoreTest extends TestCase
 
         $cached = $this->readDecryptedCache();
         $this->assertSame('keep-me', $cached['NORMAL_KEEP'] ?? null);
-        foreach (['DATABASE_URL', 'MY_PASSWORD', 'SOME_TOKEN', 'PUBLIC_URL', 'REDIS_URL', 'CUSTOM_API_KEY', 'MY_SECRET_VALUE'] as $leaky) {
+        foreach (
+            [
+            'DATABASE_URL',
+            'MY_PASSWORD',
+            'SOME_TOKEN',
+            'PUBLIC_URL',
+            'REDIS_URL',
+            'CUSTOM_API_KEY',
+            'MY_SECRET_VALUE',
+            ] as $leaky
+        ) {
             $this->assertArrayNotHasKey($leaky, $cached, "{$leaky} must never be cached");
         }
     }
@@ -367,7 +377,10 @@ final class Post161CoreTest extends TestCase
     public function testL12FilteredCacheStillLoads(): void
     {
         $this->setRealEnv('APP_KEY', self::APP_KEY_32);
-        file_put_contents($this->envFile, "APP_KEY=" . self::APP_KEY_32 . "\nNORMAL_KEEP=keep-me\nDATABASE_URL=mysql://user:pass@host/db\n");
+        file_put_contents(
+            $this->envFile,
+            "APP_KEY=" . self::APP_KEY_32 . "\nNORMAL_KEEP=keep-me\nDATABASE_URL=mysql://user:pass@host/db\n"
+        );
         Env::load($this->envFile);
         $this->assertTrue(Env::cache($this->envFile));
 

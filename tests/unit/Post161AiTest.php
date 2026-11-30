@@ -157,7 +157,10 @@ final class Post161AiTest extends TestCase
             'usage' => [],
         ]);
         $provider = new OpenAiCompatibleProvider(
-            'https://api.example.com/v1', self::fakeKey(), 'gpt-4o-mini', 30,
+            'https://api.example.com/v1',
+            self::fakeKey(),
+            'gpt-4o-mini',
+            30,
             $this->fakeTransport($calls, $response)
         );
 
@@ -177,7 +180,10 @@ final class Post161AiTest extends TestCase
             'usage' => ['input_tokens' => 1, 'output_tokens' => 1],
         ]);
         $provider = new AnthropicProvider(
-            'https://api.anthropic.com', self::fakeKey(), 'claude-sonnet-4-5', 30,
+            'https://api.anthropic.com',
+            self::fakeKey(),
+            'claude-sonnet-4-5',
+            30,
             $this->fakeTransport($calls, $response)
         );
 
@@ -198,7 +204,10 @@ final class Post161AiTest extends TestCase
             'usageMetadata' => ['promptTokenCount' => 1, 'candidatesTokenCount' => 1, 'totalTokenCount' => 2],
         ]);
         $provider = new GeminiProvider(
-            'https://generativelanguage.googleapis.com', self::fakeKey(), 'gemini-2.5-flash', 30,
+            'https://generativelanguage.googleapis.com',
+            self::fakeKey(),
+            'gemini-2.5-flash',
+            30,
             $this->fakeTransport($calls, $response)
         );
 
@@ -459,7 +468,10 @@ final class Post161AiTest extends TestCase
             'usage' => ['input_tokens' => 1, 'output_tokens' => 1],
         ]);
         $provider = new AnthropicProvider(
-            'https://api.anthropic.com', self::fakeKey(), 'claude-sonnet-4-5', 30,
+            'https://api.anthropic.com',
+            self::fakeKey(),
+            'claude-sonnet-4-5',
+            30,
             $this->fakeTransport($calls, $response)
         );
 
@@ -485,7 +497,10 @@ final class Post161AiTest extends TestCase
             'usageMetadata' => ['promptTokenCount' => 1, 'candidatesTokenCount' => 1, 'totalTokenCount' => 2],
         ]);
         $provider = new GeminiProvider(
-            'https://generativelanguage.googleapis.com', self::fakeKey(), 'gemini 2.5/flash', 30,
+            'https://generativelanguage.googleapis.com',
+            self::fakeKey(),
+            'gemini 2.5/flash',
+            30,
             $this->fakeTransport($calls, $response)
         );
 
@@ -504,7 +519,10 @@ final class Post161AiTest extends TestCase
             'model' => 'text-embedding-3-small',
         ]);
         $provider = new OpenAiCompatibleProvider(
-            'https://api.example.com/v1', self::fakeKey(), 'gpt-4o-mini', 30,
+            'https://api.example.com/v1',
+            self::fakeKey(),
+            'gpt-4o-mini',
+            30,
             $this->fakeTransport($calls, $response)
         );
 
@@ -520,7 +538,10 @@ final class Post161AiTest extends TestCase
             'embeddings' => [['values' => [0.1, 'oops']]],
         ]);
         $provider = new GeminiProvider(
-            'https://generativelanguage.googleapis.com', self::fakeKey(), 'gemini-2.5-flash', 30,
+            'https://generativelanguage.googleapis.com',
+            self::fakeKey(),
+            'gemini-2.5-flash',
+            30,
             $this->fakeTransport($calls, $response)
         );
 
@@ -537,7 +558,10 @@ final class Post161AiTest extends TestCase
             'usageMetadata' => ['promptTokenCount' => 42],
         ]);
         $provider = new GeminiProvider(
-            'https://generativelanguage.googleapis.com', self::fakeKey(), 'gemini-2.5-flash', 30,
+            'https://generativelanguage.googleapis.com',
+            self::fakeKey(),
+            'gemini-2.5-flash',
+            30,
             $this->fakeTransport($calls, $response)
         );
 
@@ -617,7 +641,10 @@ final class Post161AiTest extends TestCase
             'usage' => [],
         ]);
         $provider = new OpenAiCompatibleProvider(
-            'https://api.example.com/v1', self::fakeKey(), 'gpt-4o-mini', 30,
+            'https://api.example.com/v1',
+            self::fakeKey(),
+            'gpt-4o-mini',
+            30,
             $this->fakeTransport($calls, $response)
         );
 
@@ -643,7 +670,10 @@ final class Post161AiTest extends TestCase
             'usageMetadata' => ['promptTokenCount' => 1, 'candidatesTokenCount' => 1, 'totalTokenCount' => 2],
         ]);
         $provider = new GeminiProvider(
-            'https://generativelanguage.googleapis.com', self::fakeKey(), 'gemini-2.5-flash', 30,
+            'https://generativelanguage.googleapis.com',
+            self::fakeKey(),
+            'gemini-2.5-flash',
+            30,
             $this->fakeTransport($calls, $response)
         );
 
@@ -667,7 +697,10 @@ final class Post161AiTest extends TestCase
             'usage' => ['input_tokens' => 1, 'output_tokens' => 1],
         ]);
         $provider = new AnthropicProvider(
-            'https://api.anthropic.com', self::fakeKey(), 'claude-sonnet-4-5', 30,
+            'https://api.anthropic.com',
+            self::fakeKey(),
+            'claude-sonnet-4-5',
+            30,
             $this->fakeTransport($calls, $response)
         );
 
@@ -889,7 +922,10 @@ final class Post161AiTest extends TestCase
             string $url,
             array $payload,
             array $headers
-        ) use (&$calls, $response): HttpResponse {
+        ) use (
+            &$calls,
+            $response
+): HttpResponse {
             $calls[] = ['method' => $method, 'url' => $url, 'payload' => $payload, 'headers' => $headers];
             return $response;
         };

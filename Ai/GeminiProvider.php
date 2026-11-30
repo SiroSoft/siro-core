@@ -285,7 +285,8 @@ final class GeminiProvider extends AbstractProvider
             ];
         }
 
-        $url = $this->baseUrl . '/' . self::API_VERSION . '/models/' . rawurlencode($this->embeddingModel()) . ':batchEmbedContents';
+        $url = $this->baseUrl . '/' . self::API_VERSION . '/models/'
+            . rawurlencode($this->embeddingModel()) . ':batchEmbedContents';
         $response = $this->request('POST', $url, ['requests' => $requests], $this->headers());
         $data = $this->requireOk($response, 'embeddings');
 

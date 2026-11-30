@@ -86,7 +86,8 @@ final class EnvCacheLoadTest extends TestCase
         }
         $this->assertTrue($thrown, 'Env::cache() must refuse with a short APP_KEY');
         $this->assertFileDoesNotExist(
-            $this->dir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'framework' . DIRECTORY_SEPARATOR . 'env.php'
+            $this->dir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'framework'
+                . DIRECTORY_SEPARATOR . 'env.php'
         );
     }
 

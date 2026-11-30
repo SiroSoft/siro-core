@@ -202,7 +202,21 @@ final class Post161ValidatorTest extends TestCase
 
     public function testDateAcceptsOnlyRealCalendarDates(): void
     {
-        foreach ([1, 0, 1700000000, 'tomorrow', 'yesterday', 'next week', '2026-02-30', '2026-13-01', '2026-00-10', 'not-a-date', '2026/02/30'] as $bad) {
+        foreach (
+            [
+            1,
+            0,
+            1700000000,
+            'tomorrow',
+            'yesterday',
+            'next week',
+            '2026-02-30',
+            '2026-13-01',
+            '2026-00-10',
+            'not-a-date',
+            '2026/02/30',
+            ] as $bad
+        ) {
             $this->assertArrayHasKey(
                 'd',
                 Validator::make(['d' => $bad], ['d' => 'date']),

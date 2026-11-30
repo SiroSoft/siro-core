@@ -495,7 +495,11 @@ final class Post161CliTest extends TestCase
         }
         $this->assertSame(0, $code);
         $seen = file_exists($marker) ? (string) file_get_contents($marker) : '';
-        $this->assertStringContainsString('--filter=ProbeTest', $seen, 'space-form filter must reach phpunit: ' . $seen);
+        $this->assertStringContainsString(
+            '--filter=ProbeTest',
+            $seen,
+            'space-form filter must reach phpunit: ' . $seen
+        );
         $this->assertStringNotContainsString("\nProbeTest\n", "\n" . $seen);
     }
 
@@ -597,7 +601,8 @@ final class Post161CliTest extends TestCase
             . 'if ($path === \'/api/protected\') {' . "\n"
             . '    $auth = $_SERVER[\'HTTP_AUTHORIZATION\'] ?? \'\';' . "\n"
             . '    if ($auth === \'Bearer valid-token\') {' . "\n"
-            . '        http_response_code(200); header(\'Content-Type: application/json\'); echo \'{"ok":true}\';' . "\n"
+            . '        http_response_code(200); header(\'Content-Type: application/json\');'
+            . ' echo \'{"ok":true}\';' . "\n"
             . '    } else {' . "\n"
             . '        http_response_code(401); header(\'Content-Type: application/json\');' . "\n"
             . '        echo \'{"error":"unauthorized"}\';' . "\n"
@@ -872,7 +877,16 @@ final class Post161CliTest extends TestCase
         }
         // Plain literals and hostnames are fine for replay (localhost is
         // the point of replay; a dotted quad means what it says).
-        foreach (['127.0.0.1', '127.0.0.1:8080', 'localhost:8080', '[::1]:8080', 'example.com', '169.254.169.254'] as $host) {
+        foreach (
+            [
+            '127.0.0.1',
+            '127.0.0.1:8080',
+            'localhost:8080',
+            '[::1]:8080',
+            'example.com',
+            '169.254.169.254',
+            ] as $host
+        ) {
             $this->assertTrue($isValid($host), "host '{$host}' must be accepted");
         }
         $this->assertFalse($isValid('host:0'));

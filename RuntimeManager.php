@@ -391,7 +391,8 @@ final class RuntimeManager
             $nextUrl = self::resolveRedirectTarget($currentUrl, $location);
             $nextScheme = strtolower((string) parse_url($nextUrl, PHP_URL_SCHEME));
             $currentScheme = strtolower((string) parse_url($currentUrl, PHP_URL_SCHEME));
-            if (($nextScheme !== 'http' && $nextScheme !== 'https')
+            if (
+                ($nextScheme !== 'http' && $nextScheme !== 'https')
                 || ($currentScheme === 'https' && $nextScheme === 'http')
             ) {
                 return false;

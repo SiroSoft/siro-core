@@ -146,7 +146,10 @@ final class SseResponse
                 return substr($data, 0, 200);
             }
             $error = $decoded['error'] ?? null;
-            if (is_array($error) && isset($error['message']) && is_string($error['message']) && $error['message'] !== '') {
+            if (
+                is_array($error) && isset($error['message'])
+                && is_string($error['message']) && $error['message'] !== ''
+            ) {
                 return $error['message'];
             }
             if (is_string($error) && $error !== '') {

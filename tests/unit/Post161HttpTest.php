@@ -325,9 +325,15 @@ final class Post161HttpTest extends TestCase
         Http::maxResponseSize(1024);
         $chunks = [];
         try {
-            Http::stream('GET', $this->baseUrl() . '/big', null, [], static function (string $chunk) use (&$chunks): void {
-                $chunks[] = $chunk;
-            });
+            Http::stream(
+                'GET',
+                $this->baseUrl() . '/big',
+                null,
+                [],
+                static function (string $chunk) use (&$chunks): void {
+                    $chunks[] = $chunk;
+                }
+            );
             $this->fail('Expected size exception for streamed body');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('maximum size', $e->getMessage());

@@ -58,7 +58,7 @@ final class Post161DocsTest extends TestCase
     public function testReadmeTestCountsAndNoPsalmClaim(): void
     {
         $readme = $this->read('README.md');
-        $this->assertStringContainsString('22,940 tests / 42,808 assertions', $readme);
+        $this->assertStringContainsString('23,279 tests / 45,260 assertions', $readme);
         $this->assertStringNotContainsString('20,900+', $readme);
         $this->assertStringNotContainsString('tests-20K', $readme);
         // Psalm is not run by the gate; only PHPStan level max is claimed.
@@ -104,8 +104,12 @@ final class Post161DocsTest extends TestCase
 
     public function testModelApiDocExistsAndDatabaseLinksIt(): void
     {
-        $path = $this->root . DIRECTORY_SEPARATOR . 'docs' . DIRECTORY_SEPARATOR . 'api' . DIRECTORY_SEPARATOR . 'Model.md';
-        $this->assertFileExists($path, 'docs/DATABASE.md links to docs/api/Model.md');
+        $path = $this->root . DIRECTORY_SEPARATOR . 'docs' . DIRECTORY_SEPARATOR . 'api'
+            . DIRECTORY_SEPARATOR . 'Model.md';
+        $this->assertFileExists(
+            $path,
+            'docs/DATABASE.md links to docs/api/Model.md'
+        );
         $model = $this->read('docs/api/Model.md');
         $this->assertStringContainsString('has(', $model);
         $this->assertStringContainsString('casts', strtolower($model));
@@ -145,7 +149,8 @@ final class Post161DocsTest extends TestCase
     {
         $console = $this->read('Console.php');
         $this->assertMatchesRegularExpression(
-            "/private function aliases\(\): array\s*\{\s*return \[\s*'slow'\s*=>\s*'log:slow',\s*'why'\s*=>\s*'debug:last',\s*'traces'\s*=>\s*'trace:list',\s*\];/s",
+            "/private function aliases\(\): array\s*\{\s*return \[\s*'slow'\s*=>\s*'log:slow',\s*"
+            . "'why'\s*=>\s*'debug:last',\s*'traces'\s*=>\s*'trace:list',\s*\];/s",
             $console,
             'aliases() registry must be exactly the 3 registry aliases'
         );
@@ -153,9 +158,9 @@ final class Post161DocsTest extends TestCase
 
     public function testGateNumbersRefreshed(): void
     {
-        $this->assertStringContainsString('22.940 tests / 42.808 assertions', $this->read('COVERAGE.md'));
+        $this->assertStringContainsString('23.279 tests / 45.260 assertions', $this->read('COVERAGE.md'));
         $this->assertStringNotContainsString('22.462 tests / 41.090 assertions', $this->read('COVERAGE.md'));
-        $this->assertStringContainsString('22,940 tests / 42,808 assertions', $this->read('KNOWN_ISSUES.md'));
+        $this->assertStringContainsString('23,279 tests / 45,260 assertions', $this->read('KNOWN_ISSUES.md'));
         $this->assertStringContainsString('22,940 tests', $this->read('V1_STATUS.md'));
         $this->assertStringNotContainsString('21,326 tests', $this->read('V1_STATUS.md'));
     }

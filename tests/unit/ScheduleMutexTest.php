@@ -283,7 +283,10 @@ final class ScheduleMutexTest extends TestCase
                 public function resetRequestState(): void { $this->inner->resetRequestState(); }
                 public function requestStatus(): array { return $this->inner->requestStatus(); }
                 public function get(string $key): mixed { return $this->inner->get($key); }
-                public function set(string $key, mixed $value, int $ttl = 60): bool { return $this->inner->set($key, $value, $ttl); }
+                public function set(string $key, mixed $value, int $ttl = 60): bool
+                {
+                    return $this->inner->set($key, $value, $ttl);
+                }
                 public function remember(string $key, int $ttl, callable $callback): mixed
                 {
                     // Barrier on the path markRun() actually takes (acquireMutex()
@@ -334,7 +337,10 @@ final class ScheduleMutexTest extends TestCase
                     }
                 }
                 public function flush(string $prefix = ''): int { return $this->inner->flush($prefix); }
-                public function flushQueryBuilderTable(string $table): int { return $this->inner->flushQueryBuilderTable($table); }
+                public function flushQueryBuilderTable(string $table): int
+                {
+                    return $this->inner->flushQueryBuilderTable($table);
+                }
             }
             PHP;
         $path = $this->tmp . '/barrier-cache.php';
@@ -364,10 +370,12 @@ final class ScheduleMutexTest extends TestCase
         if (!is_dir($dir)) {
             return;
         }
-        foreach (new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST,
-        ) as $item) {
+        foreach (
+            new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::CHILD_FIRST,
+            ) as $item
+        ) {
             $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
         }
         rmdir($dir);

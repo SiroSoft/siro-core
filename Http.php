@@ -530,8 +530,12 @@ final class Http
      * @param int|null $maxResponseSize per-request body cap in bytes:
      *        null = process default (10 MB), 0 = unlimited.
      */
-    public static function get(string $url, array $query = [], array $headers = [], ?int $maxResponseSize = null): HttpResponse
-    {
+    public static function get(
+        string $url,
+        array $query = [],
+        array $headers = [],
+        ?int $maxResponseSize = null
+    ): HttpResponse {
         if ($query !== []) {
             $url .= (str_contains($url, '?') ? '&' : '?') . http_build_query($query);
         }
@@ -543,26 +547,42 @@ final class Http
      * @param int|null $maxResponseSize per-request body cap in bytes:
      *        null = process default (10 MB), 0 = unlimited.
      */
-    public static function post(string $url, mixed $data = null, array $headers = [], ?int $maxResponseSize = null): HttpResponse
-    {
+    public static function post(
+        string $url,
+        mixed $data = null,
+        array $headers = [],
+        ?int $maxResponseSize = null
+    ): HttpResponse {
         return self::request('POST', $url, $data, $headers, $maxResponseSize);
     }
 
     /** @param array<string, string> $headers */
-    public static function put(string $url, mixed $data = null, array $headers = [], ?int $maxResponseSize = null): HttpResponse
-    {
+    public static function put(
+        string $url,
+        mixed $data = null,
+        array $headers = [],
+        ?int $maxResponseSize = null
+    ): HttpResponse {
         return self::request('PUT', $url, $data, $headers, $maxResponseSize);
     }
 
     /** @param array<string, string> $headers */
-    public static function patch(string $url, mixed $data = null, array $headers = [], ?int $maxResponseSize = null): HttpResponse
-    {
+    public static function patch(
+        string $url,
+        mixed $data = null,
+        array $headers = [],
+        ?int $maxResponseSize = null
+    ): HttpResponse {
         return self::request('PATCH', $url, $data, $headers, $maxResponseSize);
     }
 
     /** @param array<string, string> $headers */
-    public static function delete(string $url, mixed $data = null, array $headers = [], ?int $maxResponseSize = null): HttpResponse
-    {
+    public static function delete(
+        string $url,
+        mixed $data = null,
+        array $headers = [],
+        ?int $maxResponseSize = null
+    ): HttpResponse {
         return self::request('DELETE', $url, $data, $headers, $maxResponseSize);
     }
 
@@ -608,7 +628,14 @@ final class Http
         // would bypass the check. Every hop is re-validated here.
         while (true) {
             /** @var array{status: int|null, location: string|null, body: string, headers: string, sizeExceeded: bool, bytesReceived: int} $hop */
-            $hop = ['status' => null, 'location' => null, 'body' => '', 'headers' => '', 'sizeExceeded' => false, 'bytesReceived' => 0];
+            $hop = [
+                'status' => null,
+                'location' => null,
+                'body' => '',
+                'headers' => '',
+                'sizeExceeded' => false,
+                'bytesReceived' => 0,
+            ];
 
             $ch = curl_init();
             /** @var array<int, mixed> $curlOpts */
@@ -721,7 +748,8 @@ final class Http
                 // CURLOPT_MAXFILESIZE can abort the transfer before the
                 // write callback ever sees an over-limit chunk — curl
                 // reports it as error 63, not via the callback flag.
-                if ($curlErrno === CURLE_FILESIZE_EXCEEDED
+                if (
+                    $curlErrno === CURLE_FILESIZE_EXCEEDED
                     || str_contains($error, 'maximum allowed file size')
                 ) {
                     throw new RuntimeException(
@@ -1080,8 +1108,13 @@ final class Http
     }
 
     /** @param array<string, string> $headers */
-    private static function request(string $method, string $url, mixed $data, array $headers, ?int $maxResponseSize = null): HttpResponse
-    {
+    private static function request(
+        string $method,
+        string $url,
+        mixed $data,
+        array $headers,
+        ?int $maxResponseSize = null
+    ): HttpResponse {
         if (!function_exists('curl_init')) {
             throw new RuntimeException('curl extension is required for HTTP client.');
         }
@@ -1157,7 +1190,8 @@ final class Http
                 // CURLOPT_MAXFILESIZE aborts the transfer with error 63
                 // ('Maximum file size exceeded') — surface it as a size
                 // exception, not a generic transport failure.
-                if ($curlErrno === CURLE_FILESIZE_EXCEEDED
+                if (
+                    $curlErrno === CURLE_FILESIZE_EXCEEDED
                     || str_contains($error, 'Maximum file size exceeded')
                 ) {
                     throw new RuntimeException(

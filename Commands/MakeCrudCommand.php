@@ -185,7 +185,9 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
             // already-existing files were skipped. That is a success,
             // with the skipped files listed as a warning.
             $this->write('');
-            $this->warn('Partial success: migration and routes were written, but some files were skipped (already exist).');
+            $this->warn(
+                'Partial success: migration and routes were written, but some files were skipped (already exist).'
+            );
             foreach ($this->skippedFiles as $skipped) {
                 $this->write('  Skipped: ' . $skipped);
             }

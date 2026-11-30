@@ -50,7 +50,9 @@ final class ProviderFactory
         /** @var array<string, mixed> $ai */
         $ai = is_array($aiRaw) ? $aiRaw : [];
 
-        $name ??= is_string($ai['default'] ?? null) && $ai['default'] !== '' ? $ai['default'] : self::defaultProviderName();
+        $name ??= is_string($ai['default'] ?? null) && $ai['default'] !== ''
+            ? $ai['default']
+            : self::defaultProviderName();
 
         $providers = $ai['providers'] ?? [];
         if (!is_array($providers) || !isset($providers[$name]) || !is_array($providers[$name])) {
