@@ -466,17 +466,19 @@ final class ZeroCoverageCommandsTest extends TestCase
 
     public function testDatabaseCommandStatusWithEnv(): void
     {
-        $oldCwd = getcwd();
+        // F5: .env resolves against the app base path, not the CWD — the
+        // project dir is passed as the command's base path.
         $proj = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'siro_dbstatus_' . uniqid('', true);
         mkdir($proj, 0777, true);
         file_put_contents($proj . '/.env', "DB_CONNECTION=sqlite\n");
-        chdir($proj);
         try {
-            [$exit, $output] = $this->runDbCmd('status');
+            $cmd = new \Siro\Core\Commands\DatabaseCommand($proj);
+            ob_start();
+            $exit = $cmd->run(['status']);
+            $output = (string) ob_get_clean();
             $this->assertSame(0, $exit);
-            $this->assertStringContainsString('Active driver', $output);
+            $this->assertStringContainsString('Active driver: sqlite', $output);
         } finally {
-            chdir($oldCwd);
             $this->rmDir($proj);
         }
     }
@@ -489,16 +491,17 @@ final class ZeroCoverageCommandsTest extends TestCase
 
     public function testDatabaseCommandInitNoEnv(): void
     {
-        // cwd has no .env → init returns 1
-        $oldCwd = getcwd();
+        // Base path has no .env → init returns 1 (F5: .env resolves
+        // against the app base path, not the CWD).
         $emptyDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'siro_dbcmd_' . uniqid('', true);
         mkdir($emptyDir, 0777, true);
-        chdir($emptyDir);
         try {
-            [$exit, $output] = $this->runCmd(\Siro\Core\Commands\DatabaseCommand::class, ['init']);
+            $cmd = new \Siro\Core\Commands\DatabaseCommand($emptyDir);
+            ob_start();
+            $exit = $cmd->run(['init']);
+            ob_end_clean();
             $this->assertSame(1, $exit);
         } finally {
-            chdir($oldCwd);
             @rmdir($emptyDir);
         }
     }
@@ -653,18 +656,20 @@ final class ZeroCoverageCommandsTest extends TestCase
 
     public function testDatabaseCommandInitSqliteWithEnv(): void
     {
-        $oldCwd = getcwd();
         $proj = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'siro_dbinit_' . uniqid('', true);
         mkdir($proj, 0777, true);
         file_put_contents($proj . '/.env', "DB_CONNECTION=mysql\nDB_HOST=x\n");
-        chdir($proj);
         try {
-            [$exit, $output] = $this->runDbCmd('init');
+            // F5: .env resolves against the app base path, so the project
+            // dir is passed as the command's base path.
+            $cmd = new \Siro\Core\Commands\DatabaseCommand($proj);
+            ob_start();
+            $exit = $cmd->run(['init']);
+            $output = (string) ob_get_clean();
             $this->assertSame(0, $exit, $output);
             $env = (string) file_get_contents($proj . '/.env');
             $this->assertStringContainsString('DB_CONNECTION=sqlite', $env);
         } finally {
-            chdir($oldCwd);
             $this->rmDir($proj);
         }
     }

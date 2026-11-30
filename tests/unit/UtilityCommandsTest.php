@@ -335,7 +335,8 @@ final class UtilityCommandsTest extends TestCase
     public function testLogTailNoFiles(): void
     {
         [$exit, $output] = $this->runCmd(\Siro\Core\Commands\LogTailCommand::class, []);
-        $this->assertSame(1, $exit);
+        // F9: empty result = exit 0, not an error.
+        $this->assertSame(0, $exit);
     }
 
     public function testRateStatusNoData(): void

@@ -69,16 +69,25 @@ final class MiscCommandMutationTest extends TestCase
         ob_start();
         $code = $cmd->run([]);
         ob_end_clean();
-        $this->assertSame(1, $code);
+        // F9: empty result = exit 0, not an error.
+        $this->assertSame(0, $code);
     }
 
     public function testLogTailReadsLines(): void
     {
+        // F8: log:tail reads the structured JSON traces in
+        // storage/logs/traces (not the daily text logs).
         $dir = $this->basePath . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'logs' . DIRECTORY_SEPARATOR .
-            'daily' . DIRECTORY_SEPARATOR . date('Y-m');
+            'traces';
         file_put_contents(
-            $dir . DIRECTORY_SEPARATOR . 'request-001.log',
-            "GET /a 200 10ms\nPOST /b 500 200ms\nerror occurred\n"
+            $dir . DIRECTORY_SEPARATOR . 'trace-001.json',
+            json_encode([
+                'started_at' => '2026-11-30 10:00:00',
+                'method' => 'GET',
+                'path' => '/a',
+                'status' => 200,
+                'time_ms' => 10,
+            ], JSON_UNESCAPED_SLASHES)
         );
 
         $cmd = new LogTailCommand($this->basePath);

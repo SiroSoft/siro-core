@@ -572,7 +572,8 @@ final class DebugWorkflowEdgeTest extends TestCase
         $cmd = new \Siro\Core\Commands\DbWhyCommand($this->basePath);
         $exit = $m->invoke($cmd);
         ob_end_clean();
-        $this->assertSame(1, $exit);
+        // F9: empty result = exit 0, not an error.
+        $this->assertSame(0, $exit);
     }
 
     public function testDbWhyListSlowNoSlowQueries(): void

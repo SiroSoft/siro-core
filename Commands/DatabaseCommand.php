@@ -10,7 +10,6 @@ final class DatabaseCommand implements CommandInterface
 {
     use CommandSupport;
 
-    /** @phpstan-ignore property.onlyWritten */
     private string $basePath;
 
     public function __construct(string $basePath = '')
