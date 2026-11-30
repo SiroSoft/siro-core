@@ -319,7 +319,7 @@ class QueryBuilder
             'type' => 'column',
             'boolean' => 'AND',
             'first' => $first,
-            'operator' => $operator,
+            'operator' => $this->compiler->normalizeOperator($operator),
             'second' => $second,
         ];
 
@@ -340,6 +340,7 @@ class QueryBuilder
             $value = $operator;
             $operator = '=';
         }
+        $operator = $this->compiler->normalizeOperator($operator);
         $param = 'wdate_' . $this->whereCounter++;
         $safeColumn = $this->compiler->quoteIdentifier($column);
         return $this->whereRaw("DATE({$safeColumn}) {$operator} :{$param}", [$param => $value]);
@@ -351,6 +352,7 @@ class QueryBuilder
             $value = $operator;
             $operator = '=';
         }
+        $operator = $this->compiler->normalizeOperator($operator);
         $param = 'wmonth_' . $this->whereCounter++;
         $safeColumn = $this->compiler->quoteIdentifier($column);
         return $this->whereRaw("MONTH({$safeColumn}) {$operator} :{$param}", [$param => $value]);
@@ -362,6 +364,7 @@ class QueryBuilder
             $value = $operator;
             $operator = '=';
         }
+        $operator = $this->compiler->normalizeOperator($operator);
         $param = 'wday_' . $this->whereCounter++;
         $safeColumn = $this->compiler->quoteIdentifier($column);
         return $this->whereRaw("DAY({$safeColumn}) {$operator} :{$param}", [$param => $value]);
@@ -373,6 +376,7 @@ class QueryBuilder
             $value = $operator;
             $operator = '=';
         }
+        $operator = $this->compiler->normalizeOperator($operator);
         $param = 'wyear_' . $this->whereCounter++;
         $safeColumn = $this->compiler->quoteIdentifier($column);
         return $this->whereRaw("YEAR({$safeColumn}) {$operator} :{$param}", [$param => $value]);
@@ -384,6 +388,7 @@ class QueryBuilder
             $value = $operator;
             $operator = '=';
         }
+        $operator = $this->compiler->normalizeOperator($operator);
         $param = 'wtime_' . $this->whereCounter++;
         $safeColumn = $this->compiler->quoteIdentifier($column);
         return $this->whereRaw("TIME({$safeColumn}) {$operator} :{$param}", [$param => $value]);

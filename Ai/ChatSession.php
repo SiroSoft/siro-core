@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Siro\Core\Ai;
 
+use Siro\Core\Ai\Budget\BudgetTracker;
 use Siro\Core\Http;
 
 /**
@@ -16,6 +17,15 @@ use Siro\Core\Http;
  * falls back to the provider's `chat()` and delivers the whole reply as
  * a single token, so sessions stay testable without network I/O.
  *
+ * An optional {@see BudgetTracker} enforces the daily token budget: the
+ * estimated tokens are reserved atomically before each provider call
+ * and settled against the provider-reported actual usage after it (the
+ * same reserve/settle pair the Agent uses). On the SSE path the streamed
+ * deltas carry no usage metadata, so the reservation stands as the
+ * charge for that turn. Without a budget the session is unenforced —
+ * use {@see ProviderFactory::chatSession()} to get a session with the
+ * configured budget already attached.
+ *
  * @package Siro\Core\Ai
  */
 final class ChatSession
@@ -23,9 +33,16 @@ final class ChatSession
     /** @var list<array{role: string, content: string}> */
     private array $messages;
 
-    /** @param list<array{role: string, content: string}> $messages */
-    public function __construct(private LlmProvider $provider, array $messages = [])
-    {
+    /**
+     * @param list<array{role: string, content: string}> $messages
+     * @param BudgetTracker|null $budget Daily token budget to enforce, or
+     *   null for an unenforced session.
+     */
+    public function __construct(
+        private LlmProvider $provider,
+        array $messages = [],
+        private ?BudgetTracker $budget = null
+    ) {
         $this->messages = $messages;
     }
 
@@ -39,7 +56,14 @@ final class ChatSession
     public function ask(string $message, array $options = []): array
     {
         $this->messages[] = ['role' => 'user', 'content' => $message];
+        $estimate = $this->budget !== null ? $this->estimateTokens($this->messages) : 0;
+        if ($this->budget !== null) {
+            $this->budget->reserve($estimate);
+        }
         $result = $this->provider->chat($this->messages, $options);
+        if ($this->budget !== null) {
+            $this->budget->settle($estimate, self::usageArray($result['usage']));
+        }
         $this->messages[] = ['role' => 'assistant', 'content' => $result['content']];
         return $result;
     }
@@ -69,12 +93,25 @@ final class ChatSession
         if (!is_string($streamUrl) || $streamUrl === '') {
             $chatOptions = $options;
             unset($chatOptions['stream_url'], $chatOptions['url'], $chatOptions['payload'], $chatOptions['headers']);
+            $estimate = $this->budget !== null ? $this->estimateTokens($this->messages) : 0;
+            if ($this->budget !== null) {
+                $this->budget->reserve($estimate);
+            }
             $result = $this->provider->chat($this->messages, $chatOptions);
+            if ($this->budget !== null) {
+                $this->budget->settle($estimate, self::usageArray($result['usage']));
+            }
             if ($result['content'] !== '') {
                 $onToken($result['content']);
             }
             $this->messages[] = ['role' => 'assistant', 'content' => $result['content']];
             return $result;
+        }
+
+        // SSE deltas carry no usage metadata, so the reservation below
+        // stands as the charge for this turn (it is never settled).
+        if ($this->budget !== null) {
+            $this->budget->reserve($this->estimateTokens($this->messages));
         }
 
         $payload = $options['payload'] ?? ['messages' => $this->messages, 'stream' => true];
@@ -133,5 +170,31 @@ final class ChatSession
     public function messages(): array
     {
         return $this->messages;
+    }
+
+    /** @param list<array<string, mixed>> $messages */
+    private function estimateTokens(array $messages): int
+    {
+        $encoded = json_encode($messages);
+        return (int) ceil(strlen($encoded === false ? '' : $encoded) / 4);
+    }
+
+    /** @return array{prompt_tokens: int, completion_tokens: int, total_tokens: int} */
+    private static function usageArray(mixed $usage): array
+    {
+        $usage = is_array($usage) ? $usage : [];
+        return [
+            'prompt_tokens' => self::usageInt($usage, 'prompt_tokens'),
+            'completion_tokens' => self::usageInt($usage, 'completion_tokens'),
+            'total_tokens' => self::usageInt($usage, 'total_tokens'),
+        ];
+    }
+
+    /** @param array<mixed, mixed> $usage */
+    private static function usageInt(array $usage, string $key): int
+    {
+        $value = $usage[$key] ?? 0;
+        // Negative provider-reported usage must never reduce the budget.
+        return max(0, is_numeric($value) ? (int) $value : 0);
     }
 }

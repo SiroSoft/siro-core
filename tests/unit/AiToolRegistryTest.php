@@ -14,10 +14,10 @@ use Siro\Core\Tests\TestCase;
  */
 final class AiToolRegistryTest extends TestCase
 {
-    private function makeTool(string $name, bool $mutating = false): Tool
+    private function makeTool(string $name): Tool
     {
-        return new class ($name, $mutating) implements Tool {
-            public function __construct(private readonly string $toolName, private readonly bool $mutating)
+        return new class ($name) implements Tool {
+            public function __construct(private readonly string $toolName)
             {
             }
 
@@ -49,11 +49,6 @@ final class AiToolRegistryTest extends TestCase
             {
                 return 'ok';
             }
-
-            public function isMutating(): bool
-            {
-                return $this->mutating;
-            }
         };
     }
 
@@ -61,16 +56,41 @@ final class AiToolRegistryTest extends TestCase
     {
         $registry = new ToolRegistry();
         $read = $this->makeTool('read_time');
-        $write = $this->makeTool('write_file', true);
+        $write = $this->makeTool('write_file');
 
         $registry->register($read);
-        $registry->register($write);
+        $registry->register($write, mutating: true);
 
         $this->assertTrue($registry->has('read_time'));
         $this->assertTrue($registry->has('write_file'));
         $this->assertSame($read, $registry->get('read_time'));
         $this->assertSame($write, $registry->get('write_file'));
         $this->assertSame([$read, $write], $registry->all());
+    }
+
+    public function testMutatingFlagDefaultsToReadOnly(): void
+    {
+        $registry = new ToolRegistry();
+        $registry->register($this->makeTool('read_time'));
+
+        $this->assertFalse($registry->isMutating('read_time'));
+    }
+
+    public function testMutatingFlagRecordedAtRegistration(): void
+    {
+        $registry = new ToolRegistry();
+        $registry->register($this->makeTool('write_file'), mutating: true);
+        $registry->register($this->makeTool('read_time'), mutating: false);
+
+        $this->assertTrue($registry->isMutating('write_file'));
+        $this->assertFalse($registry->isMutating('read_time'));
+    }
+
+    public function testIsMutatingUnknownNameReturnsFalse(): void
+    {
+        $registry = new ToolRegistry();
+
+        $this->assertFalse($registry->isMutating('nope'));
     }
 
     public function testDuplicateNameThrows(): void

@@ -86,7 +86,8 @@ use Siro\Core\Ai\ToolRegistry;
  *   \$agent = new {$className}(\$provider, \$registry);
  *   \$result = \$agent->run([['role' => 'user', 'content' => 'Hello']]);
  *
- * Mutating tools run only when the 'approver' option allows them:
+ * Mutating tools run only when the 'approver' option allows them
+ * (declare mutability at registration: \$registry->register(\$tool, mutating: true)):
  *   new {$className}(\$provider, \$registry, [
  *       'approver' => fn (string \$tool, array \$args): bool => true,
  *   ]);

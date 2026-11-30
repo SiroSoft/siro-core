@@ -23,7 +23,7 @@ final class OpenAiCompatibleProvider extends AbstractProvider
     }
 
     /**
-     * @param list<array{role: string, content: string}> $messages
+     * @param list<array{role: string, content: string|list<array<string, mixed>>}> $messages
      * @param array<string, mixed> $options
      * @return array{content: string, model: string, finish_reason: string|null,
      *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int},

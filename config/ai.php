@@ -26,9 +26,23 @@ return [
     'timeout' => (int) (Env::get('AI_TIMEOUT', '30') ?? '30'),
 
     // Daily token budget, ported from the SiroERP assistant pattern
-    // (100k tokens/day). Enforced by the A6 budget check, not by
-    // providers — this is only the default.
+    // (100k tokens/day). Enforced, not just documented: ProviderFactory
+    // builds a BudgetTracker from this value (see budget_store_path
+    // below) and attaches it to every Agent / ChatSession it creates, so
+    // a default app enforces the budget on every provider call — the
+    // estimated tokens are reserved atomically before the call and
+    // settled against the provider-reported usage after it. Apps that
+    // build an Agent or ChatSession directly must pass their own
+    // 'budget' option / BudgetTracker to get the same enforcement.
     'daily_token_budget' => (int) (Env::get('AI_DAILY_TOKEN_BUDGET', '100000') ?? '100000'),
+
+    // Store file shared by every BudgetTracker built from this config,
+    // so Agent + ChatSession + queued jobs accumulate against the same
+    // daily total. Defaults to sys_get_temp_dir()/siro-ai-budget.json.
+    // Set AI_BUDGET_STORE_PATH to a per-app path when several apps share
+    // a machine, or to a path writable by both the web and queue workers
+    // when their temp dirs differ.
+    'budget_store_path' => Env::get('AI_BUDGET_STORE_PATH', null),
 
     // Maximum tool-call rounds per agent session (port of the SiroERP
     // assistant's cap). Enforced by the A3 agent loop.

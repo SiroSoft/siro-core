@@ -22,12 +22,24 @@ final class LoggerInstance implements LoggerInterface
 
     /** @var array{headers: array<int, string>, body: array<int, string>, query: array<int, string>} */
     private array $sanitizeConfig = [
-        'headers' => ['authorization', 'cookie', 'x-api-key', 'x-csrf-token', 'session-id'],
+        'headers' => ['authorization', 'cookie', 'x-api-key', 'api-key', 'apikey', 'x-csrf-token', 'session-id'],
         'body' => [
             'password',
+            'passwd',
             'token',
+            'access_token',
+            'refresh_token',
             'otp',
             'secret',
+            'secret_key',
+            'secretkey',
+            'api_key',
+            'apikey',
+            'api-key',
+            'key',
+            'auth',
+            'authorization',
+            'bearer',
             'credit_card',
             'credit-card',
             'card_number',
@@ -36,7 +48,7 @@ final class LoggerInstance implements LoggerInterface
             'ssn',
             'passport'
         ],
-        'query' => ['token', 'key', 'secret', 'api_key', 'code'],
+        'query' => ['token', 'key', 'secret', 'api_key', 'apikey', 'code'],
     ];
 
     public function boot(string $basePath): void
@@ -186,7 +198,10 @@ final class LoggerInstance implements LoggerInterface
         }
         $line = sprintf('[%s] [DEBUG] %s', date('Y-m-d H:i:s'), $this->sanitize($message));
         if ($context !== []) {
-            $line .= ' ' . (string) json_encode($context, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $line .= ' ' . (string) json_encode(
+                $this->sanitizeContext($context),
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+            );
         }
         $this->write('debug', $this->escapeLog($line), false);
     }
@@ -202,8 +217,8 @@ final class LoggerInstance implements LoggerInterface
         $line = sprintf(
             '[%s] [SECURITY] %s %s',
             date('Y-m-d H:i:s'),
-            $event,
-            (string) json_encode($context, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            $this->sanitize($event),
+            (string) json_encode($this->sanitizeContext($context), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
         );
         $this->write('security', $this->escapeLog($line), true);
     }
@@ -229,9 +244,9 @@ final class LoggerInstance implements LoggerInterface
         }
 
         if (isset($data['query_params']) && is_array($data['query_params'])) {
-            foreach ($this->sanitizeConfig['query'] as $field) {
-                if (isset($data['query_params'][$field])) {
-                    $data['query_params'][$field] = '[REDACTED]';
+            foreach ($data['query_params'] as $paramKey => $paramValue) {
+                if ($this->isSensitiveKey((string) $paramKey, $this->sanitizeConfig['query'])) {
+                    $data['query_params'][$paramKey] = '[REDACTED]';
                 }
             }
         }
@@ -252,18 +267,20 @@ final class LoggerInstance implements LoggerInterface
         $sensitive = [
             '/(authorization\s*[:=]\s*)([^\s,;&]+)/i' => '$1[REDACTED]',
             '/(bearer\s+)([^\s,;&]{8,})/i' => '$1[REDACTED]',
-            '/(password\s*[:=]\s*["\']?)([^\s,;&"\']{3,})/i' => '$1[REDACTED]',
+            '/((?:password|passwd)\s*[:=]\s*["\']?)([^\s,;&"\']{3,})/i' => '$1[REDACTED]',
             '/(\bpassword\b)([^"]*?)(\d{3,})/i' => '$1[REDACTED]',
-            '/(token\s*[:=]\s*["\']?)([^\s,;&"\']{8,})/i' => '$1[REDACTED]',
-            '/(secret\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
+            '/(((?:access|refresh)[_-]?)?token\s*[:=]\s*["\']?)([^\s,;&"\']{8,})/i' => '$1[REDACTED]',
+            '/(secret(?:[_-]?key)?\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
             '/(otp\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
             '/(credit_card|card_number|cvv|ssn|passport)\s*[:=]\s*["\']?([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
             '/(\bapi[_-]?key\b\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
+            '/(\bkey\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
             '/(session[_-]?id\s*[:=]\s*["\']?)([^\s,;&"\']{4,})/i' => '$1[REDACTED]',
             '/"authorization"\s*:\s*"[^"]+"/i' => '"authorization":"[REDACTED]"',
-            '/"(bearer|token)"\s*:\s*"[^"]{8,}"/i' => '"$1":"[REDACTED]"',
+            '/"(bearer|token|access_token|refresh_token)"\s*:\s*"[^"]{8,}"/i' => '"$1":"[REDACTED]"',
             '/"(password|passwd|pass)"\s*:\s*"[^"]{3,}"/i' => '"$1":"[REDACTED]"',
-            '/"(secret|api_key|apikey)"\s*:\s*"[^"]{4,}"/i' => '"$1":"[REDACTED]"',
+            '/"(secret|secret_key|secretkey|api_key|apikey|apiKey|api-key|key)"\s*:\s*"[^"]{4,}"/i'
+                => '"$1":"[REDACTED]"',
             '/"(otp|otp_code|otp_secret)"\s*:\s*"[^"]{4,}"/i' => '"$1":"[REDACTED]"',
             '/"(credit_card|card_number|cvv|cvc|ssn|passport)"\s*:\s*"[^"]{4,}"/i' => '"$1":"[REDACTED]"',
             '/"(session_id|sessionid)"\s*:\s*"[^"]{4,}"/i' => '"$1":"[REDACTED]"',
@@ -282,9 +299,23 @@ final class LoggerInstance implements LoggerInterface
 
     public function sanitize(string $message): string
     {
-        $message = $this->escapeLog($message);
+        return $this->redactPatterns($this->escapeLog($message));
+    }
 
-        if (!preg_match('/\b(password|secret|token|key|auth)\b/i', $message)) {
+    /**
+     * Pattern redaction without the newline escaping of sanitize(): used for
+     * string values inside JSON bodies / contexts, where a real newline must
+     * survive as data (json_encode escapes it) instead of becoming a literal
+     * '\n' in the value.
+     */
+    private function redactPatterns(string $message): string
+    {
+        // Substring gate (no \b): '_' is a word character, so a \b gate never
+        // fires on api_key / secret_key / apikey. 'key' as a substring covers
+        // api_key, apikey, secret_key and bare key= pairs.
+        $gate = '/password|passwd|secret|token|key|auth|bearer|otp|credit[_-]?card|card[_-]?number'
+            . '|cvv|cvc|ssn|passport|session[_-]?id/i';
+        if (!preg_match($gate, $message)) {
             return $message;
         }
 
@@ -304,8 +335,7 @@ final class LoggerInstance implements LoggerInterface
     public function sanitizeHeaders(array $headers): array
     {
         foreach ($headers as $key => $value) {
-            $lk = strtolower((string) $key);
-            if (in_array($lk, $this->sanitizeConfig['headers'], true)) {
+            if ($this->isSensitiveKey((string) $key, $this->sanitizeConfig['headers'])) {
                 $headers[$key] = '[REDACTED]';
             }
         }
@@ -316,14 +346,41 @@ final class LoggerInstance implements LoggerInterface
     {
         /** @var array<string, mixed>|null $decoded */
         $decoded = json_decode($json, true);
-        if (!is_array($decoded)) {
-            return $json;
+        if (is_array($decoded)) {
+            $decoded = $this->sanitizeRecursive($decoded, $this->sanitizeConfig['body']);
+
+            $encoded = json_encode($decoded, JSON_UNESCAPED_UNICODE);
+            return $encoded !== false ? $encoded : $json;
         }
 
-        $decoded = $this->sanitizeRecursive($decoded, $this->sanitizeConfig['body']);
+        // Not JSON — most commonly application/x-www-form-urlencoded.
+        // Redact key=value pairs whose key is sensitive, in place, then run
+        // the generic pattern redaction over whatever remains.
+        return $this->sanitizeFormBody($json);
+    }
 
-        $encoded = json_encode($decoded, JSON_UNESCAPED_UNICODE);
-        return $encoded !== false ? $encoded : $json;
+    /**
+     * Redact sensitive key=value pairs in a form-encoded (or otherwise
+     * &-separated) body, preserving the rest of the string byte-for-byte.
+     */
+    private function sanitizeFormBody(string $body): string
+    {
+        $redacted = preg_replace_callback(
+            '/(^|&)([^=&\s]+)=([^&]*)/',
+            function (array $m): string {
+                $key = urldecode($m[2]);
+                if ($this->isSensitiveKey($key, $this->sanitizeConfig['body'])) {
+                    return $m[1] . $m[2] . '=[REDACTED]';
+                }
+                return $m[0];
+            },
+            $body
+        );
+        if ($redacted === null) {
+            $redacted = $body;
+        }
+
+        return $this->redactPatterns($redacted);
     }
 
     /**
@@ -334,19 +391,112 @@ final class LoggerInstance implements LoggerInterface
     private function sanitizeRecursive(array $data, array $sensitiveFields): array
     {
         foreach ($data as $key => &$value) {
-            $lk = strtolower((string) $key);
-            if (is_array($value)) {
+            if ($this->isSensitiveKey((string) $key, $sensitiveFields)) {
+                // Any value under a sensitive key is redacted, whatever its type.
+                $value = '[REDACTED]';
+            } elseif (is_array($value)) {
                 $value = $this->sanitizeRecursive($value, $sensitiveFields);
             } elseif (is_string($value)) {
-                foreach ($sensitiveFields as $field) {
-                    if ($lk === $field || str_contains($lk, $field)) {
-                        $value = '[REDACTED]';
-                        break;
-                    }
-                }
+                // Catch embedded sensitive patterns inside free-form strings.
+                $value = $this->redactPatterns($value);
             }
         }
         return $data;
+    }
+
+    /**
+     * Recursively redact a debug()/security() context array before it is
+     * json_encoded into a log line: sensitive keys are replaced wholesale,
+     * other string values run through sanitize() for embedded patterns.
+     *
+     * @param array<mixed, mixed> $context
+     * @return array<mixed, mixed>
+     */
+    private function sanitizeContext(array $context): array
+    {
+        $fields = $this->sanitizeConfig['body'];
+        $out = [];
+        foreach ($context as $key => $value) {
+            if ($this->isSensitiveKey((string) $key, $fields)) {
+                $out[$key] = '[REDACTED]';
+            } elseif (is_array($value)) {
+                $out[$key] = $this->sanitizeContext($value);
+            } elseif (is_string($value)) {
+                $out[$key] = $this->redactPatterns($value);
+            } else {
+                $out[$key] = $value;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Whether a field/header/query key is sensitive. Matching is token-based,
+     * not substring-based: the key and the field are split on separators and
+     * camelCase boundaries, so bare `key` matches `api_key` / `apiKey` /
+     * `Api-Key` but NOT `monkey` or `keyboard`, and `pin` matches `user_pin`
+     * but NOT `shipping`.
+     *
+     * @param array<int, string> $sensitiveFields
+     */
+    private function isSensitiveKey(string $key, array $sensitiveFields): bool
+    {
+        foreach ($sensitiveFields as $field) {
+            if ($this->isSensitiveField($key, $field)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function isSensitiveField(string $key, string $field): bool
+    {
+        $lk = strtolower($key);
+        $lf = strtolower($field);
+        if ($lk === $lf) {
+            return true;
+        }
+
+        $keyTokens = $this->fieldTokens($key);
+        $fieldTokens = $this->fieldTokens($field);
+        if ($fieldTokens === []) {
+            return false;
+        }
+
+        // Single-token field (e.g. 'key', 'token', 'secret'): any key token equal to it.
+        if (count($fieldTokens) === 1) {
+            return in_array($fieldTokens[0], $keyTokens, true);
+        }
+
+        // Multi-token field (e.g. 'api_key', 'credit_card'): its token sequence
+        // must appear contiguously inside the key's tokens.
+        $n = count($fieldTokens);
+        $m = count($keyTokens);
+        for ($i = 0; $i <= $m - $n; $i++) {
+            if (array_slice($keyTokens, $i, $n) === $fieldTokens) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Split a field name into lowercase tokens on separators and camelCase boundaries.
+     *
+     * @return array<int, string>
+     */
+    private function fieldTokens(string $key): array
+    {
+        $spaced = (string) preg_replace('/(?<=[a-z0-9])(?=[A-Z])/', '_', $key);
+        $spaced = (string) preg_replace('/(?<=[A-Z])(?=[A-Z][a-z])/', '_', $spaced);
+        $parts = preg_split('/[^a-zA-Z0-9]+/', $spaced) ?: [];
+        $tokens = [];
+        foreach ($parts as $part) {
+            if ($part !== '') {
+                $tokens[] = strtolower($part);
+            }
+        }
+        return $tokens;
     }
 
     public function escapeLog(string $message): string

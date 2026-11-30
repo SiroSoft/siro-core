@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Siro\Core\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Siro\Core\Cache;
 use Siro\Core\Env;
@@ -15,6 +16,9 @@ use Siro\Core\Env;
 final class MakeCommandsTest extends TestCase
 {
     private string $basePath;
+
+    /** @var array<int, string> outside-project dirs created by traversal tests */
+    private array $outsideDirs = [];
 
     protected function setUp(): void
     {
@@ -50,6 +54,11 @@ final class MakeCommandsTest extends TestCase
         \Siro\Core\Database::purgeAll();
         if (is_dir($this->basePath)) {
             $this->rmDir($this->basePath);
+        }
+        foreach ($this->outsideDirs as $dir) {
+            if (is_dir($dir)) {
+                $this->rmDir($dir);
+            }
         }
         parent::tearDown();
     }
@@ -242,6 +251,89 @@ final class MakeCommandsTest extends TestCase
         [$exit, $output] = $this->runCmd(\Siro\Core\Commands\MakeLangCommand::class, ['vi', 'messages']);
         $this->assertSame(0, $exit, $output);
         $this->assertFileExists($this->basePath . '/storage/lang/vi/messages.php');
+    }
+
+    /**
+     * H7: `make:lang .. ../../../r3b-pwned` used to exit 0 and create a file
+     * outside the project. It must now fail and create nothing, anywhere.
+     */
+    public function testMakeLangRejectsAuditTraversal(): void
+    {
+        // The audit's exact attempt: must exit non-zero.
+        [$exit, $output] = $this->runCmd(
+            \Siro\Core\Commands\MakeLangCommand::class,
+            ['..', '../../../r3b-pwned']
+        );
+        $this->assertNotSame(0, $exit, $output);
+        $this->assertStringContainsString('Invalid locale', $output);
+
+        // Same shape, aimed at a real directory outside the project: the
+        // traversal must not create the file there either. basePath is
+        // /tmp/siro_mk_<id>, so locale '..' + name '../../<outside>/r3b-pwned'
+        // resolves to /tmp/<outside>/r3b-pwned.php when unguarded.
+        $outsideDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'siro_mk_outside_' . uniqid('', true);
+        mkdir($outsideDir, 0777, true);
+        $this->outsideDirs[] = $outsideDir;
+        [$exit, $output] = $this->runCmd(
+            \Siro\Core\Commands\MakeLangCommand::class,
+            ['..', '../../' . basename($outsideDir) . '/r3b-pwned']
+        );
+        $this->assertNotSame(0, $exit, $output);
+        $this->assertFileDoesNotExist($outsideDir . DIRECTORY_SEPARATOR . 'r3b-pwned.php');
+        $this->assertFileDoesNotExist($outsideDir . DIRECTORY_SEPARATOR . 'r3b-pwned');
+        // Nothing may be created inside the project either.
+        $this->assertFileDoesNotExist($this->basePath . '/storage/lang/en/messages.php');
+    }
+
+    /** @return array<string, array{0: list<string>}> */
+    public static function makeLangTraversalProvider(): array
+    {
+        return [
+            'locale is dotdot' => [['..', 'messages']],
+            'locale with slash' => [['en/../../evil', 'messages']],
+            'locale with dot' => [['en.evil', 'messages']],
+            'name is dotdot' => [['en', '..']],
+            'name with traversal' => [['en', '../../evil']],
+            'name with slash' => [['en', 'foo/bar']],
+            'name with dot' => [['en', 'foo.bar']],
+            'name with backslash' => [['en', 'foo\\bar']],
+            'name with space' => [['en', 'foo bar']],
+            'locale with NUL' => [["en\0evil", 'messages']],
+        ];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('makeLangTraversalProvider')]
+    public function testMakeLangRejectsTraversalVariants(array $args): void
+    {
+        [$exit, $output] = $this->runCmd(\Siro\Core\Commands\MakeLangCommand::class, $args);
+        $this->assertNotSame(0, $exit, $output);
+        // Validation happens before any mkdir/file write.
+        $this->assertDirectoryDoesNotExist($this->basePath . '/storage/lang/en');
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function makeLangLegitimateProvider(): array
+    {
+        return [
+            'plain locale' => ['en', 'messages'],
+            'locale with hyphen' => ['pt-BR', 'messages'],
+            'locale with underscore' => ['zh_CN', 'validation'],
+            'custom file name' => ['vi', 'custom_name'],
+            'hyphenated file name' => ['fr', 'my-messages'],
+        ];
+    }
+
+    #[DataProvider('makeLangLegitimateProvider')]
+    public function testMakeLangAcceptsLegitimateNames(string $locale, string $name): void
+    {
+        [$exit, $output] = $this->runCmd(\Siro\Core\Commands\MakeLangCommand::class, [$locale, $name]);
+        $this->assertSame(0, $exit, $output);
+        $file = $this->basePath . '/storage/lang/' . $locale . '/' . $name . '.php';
+        $this->assertFileExists($file);
+        $this->assertStringContainsString('return [', (string) file_get_contents($file));
     }
 
     public function testMakeApiKey(): void

@@ -89,7 +89,9 @@ final class AuthGuard
 
         try {
             /** @var array<string, mixed> $claims */
-            $claims = JWT::decode(trim($matches[1]));
+            // Access tokens only: a refresh token must never authenticate
+            // a request here (audit H5). JWT::decode() enforces the type.
+            $claims = JWT::decode(trim($matches[1]), JWT::TYPE_ACCESS);
             $provider = $this->getUserProvider();
             $sub = $claims['sub'] ?? 0;
             $userId = is_numeric($sub) ? (int) $sub : 0;

@@ -47,6 +47,8 @@ final class Http
         '10.0.0.0/8',
         '172.16.0.0/12',
         '192.168.0.0/16',
+        '100.64.0.0/10',  // CGNAT (RFC 6598) — includes Alicloud metadata 100.100.100.200
+        '169.254.0.0/16', // Link-local (RFC 3927) — includes AWS/GCP/Azure metadata 169.254.169.254
         '::1/128',
         'fc00::/7',
     ];
@@ -113,8 +115,14 @@ final class Http
 
         // Block known sensitive hosts — ALWAYS, even when private IPs
         // are explicitly allowed (a metadata endpoint is never a
-        // legitimate webhook target).
-        if (in_array(strtolower($host), self::BLOCKED_HOSTS, true)) {
+        // legitimate webhook target). The host is CANONICALIZED first:
+        // curl parses inet_aton-style numeric literals (0x646464c8,
+        // 1684301000, 0144.0144.0144.0310, trailing-dot forms) as the
+        // metadata IPs, so comparing the raw host string against
+        // BLOCKED_HOSTS misses every encoded form. The canonical dotted
+        // quad is compared instead.
+        $canonicalHost = self::parseNumericIpLiteral($host) ?? strtolower(rtrim($host, '.'));
+        if (in_array($canonicalHost, self::BLOCKED_HOSTS, true)) {
             throw new \RuntimeException('SSRF blocked: target host is blocked');
         }
 
@@ -237,29 +245,24 @@ final class Http
             }
         }
 
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
-            foreach (self::PRIVATE_CIDR as $cidr) {
-                if (str_contains($cidr, ':')) {
-                    [$subnet, $mask] = explode('/', $cidr) + [1 => '128'];
-                    $mask = (int) $mask;
-                    $ipBin = inet_pton($ip);
-                    $subnetBin = inet_pton($subnet);
-                    if ($ipBin !== false && $subnetBin !== false) {
-                        $fullMask = str_repeat("\xff", (int) ($mask / 8));
-                        if ($mask % 8 !== 0) {
-                            $fullMask .= chr((0xff << (8 - ($mask % 8))) & 0xff);
-                        }
-                        $fullMask = str_pad($fullMask, 16, "\x00");
-                        if (($ipBin & $fullMask) === ($subnetBin & $fullMask)) {
-                            return true;
-                        }
-                    }
-                }
+        // Explicit CIDR list (both families) is the single source of
+        // truth for private/reserved ranges. filter_var's
+        // NO_PRIV_RANGE / NO_RES_RANGE flags do NOT cover CGNAT
+        // 100.64.0.0/10, so the list must be consulted directly —
+        // relying on filter_var alone left 100.100.100.200 (Alicloud
+        // metadata) reachable via encoded IP literals.
+        foreach (self::PRIVATE_CIDR as $cidr) {
+            if (self::ipInCidr($ip, $cidr)) {
+                return true;
             }
+        }
+
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
             return false;
         }
 
-        // IPv4: use filter_var
+        // IPv4: filter_var flags cover reserved ranges not listed above
+        // (e.g. 0.0.0.0/8).
         if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
             return false;
         }
@@ -267,6 +270,34 @@ final class Http
             return true;
         }
         return false;
+    }
+
+    /**
+     * Whether $ip falls inside $cidr ('a.b.c.d/n' or IPv6 'x::/n').
+     * Returns false when the address families differ or either side is
+     * not a valid IP / CIDR.
+     */
+    private static function ipInCidr(string $ip, string $cidr): bool
+    {
+        $parts = explode('/', $cidr);
+        $subnet = $parts[0];
+        $mask = isset($parts[1]) ? (int) $parts[1] : null;
+        $ipBin = inet_pton($ip);
+        $subnetBin = inet_pton($subnet);
+        if ($ipBin === false || $subnetBin === false || strlen($ipBin) !== strlen($subnetBin)) {
+            return false;
+        }
+        $maxBits = strlen($ipBin) * 8;
+        $mask = $mask === null ? $maxBits : (int) $mask;
+        if ($mask < 0 || $mask > $maxBits) {
+            return false;
+        }
+        $maskBin = str_repeat("\xff", (int) ($mask / 8));
+        if ($mask % 8 !== 0) {
+            $maskBin .= chr((0xff << (8 - ($mask % 8))) & 0xff);
+        }
+        $maskBin = str_pad($maskBin, strlen($ipBin), "\x00");
+        return ($ipBin & $maskBin) === ($subnetBin & $maskBin);
     }
 
     /** @param array<string, string> $headers */ public static function withHeaders(array $headers): void

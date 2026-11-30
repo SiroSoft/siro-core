@@ -8,8 +8,9 @@ namespace Siro\Core\Commands;
  * Generate a tool class for the AI agent (G9 A3).
  *
  * Creates a class implementing Siro\Core\Ai\Tool in app/Ai/Tools/ with
- * name(), description(), schema(), handle() and isMutating() stubs.
- * Register it in a ToolRegistry and hand the registry to an Agent.
+ * name(), description(), schema() and handle() stubs. Register it in a
+ * ToolRegistry and hand the registry to an Agent. Mutability is declared
+ * at registration (register($tool, mutating: true)), never on the tool.
  *
  * Usage:
  *   php siro make:tool Weather
@@ -81,9 +82,10 @@ use Siro\Core\Ai\Tool;
 /**
  * {$className} — generated AI tool.
  *
- * Register it in a ToolRegistry and hand the registry to an Agent:
+ * Register it in a ToolRegistry and hand the registry to an Agent.
+ * Mutability is declared at registration, not on the tool:
  *   \$registry = new ToolRegistry();
- *   \$registry->register(new {$className}());
+ *   \$registry->register(new {$className}(), mutating: {$mutating});
  *   \$agent = new Agent(\$provider, \$registry);
  *
  * @package App\Ai\Tools
@@ -125,11 +127,6 @@ final class {$className} implements Tool
         // TODO: implement the tool. Return a string (or JSON-encodable value)
         // that the agent feeds back to the provider as the tool result.
         return 'TODO: implement {$className}::handle().';
-    }
-
-    public function isMutating(): bool
-    {
-        return {$mutating};
     }
 }
 

@@ -1,5 +1,24 @@
 # Changelog — siro-core
 
+## Unreleased (v1.6.1)
+
+### Fixed
+- AI track (G9, audit H1): the agent approval gate no longer trusts the
+  tool's own `isMutating()` self-report — a tool that claimed to be
+  read-only while its `handle()` wrote files ran with no approver and no
+  audit entry. Mutability is now declared by the application at
+  registration time (`ToolRegistry::register($tool, mutating: true)`)
+  and the agent consults only that recorded flag; `Tool::isMutating()`
+  is removed from the interface. Honest tools behave as before
+  (read-only approval-free, mutating approval-gated). The `Ai/` track is
+  EXPERIMENTAL in v1.6.0, so this contract change needs no major bump;
+  any `Tool` implementation must drop its `isMutating()` method and any
+  registration of a mutating tool must pass `mutating: true`
+  (`make:tool --mutating` generated stubs are updated accordingly).
+  Trust boundary (documented on `Tool`): a tool registered as read-only
+  is trusted as read-only — only register reviewed tools as read-only;
+  register third-party or unreviewed tools as mutating.
+
 ## v1.6.0 (2026-11-29)
 
 ### Added

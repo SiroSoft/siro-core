@@ -184,6 +184,11 @@ abstract class AbstractProvider implements LlmProvider
      * is trusted by callers, but a malformed array must fail here with a
      * clear AiException, not inside a provider payload build).
      *
+     * Content is a string for plain messages, or a list of content
+     * blocks/parts when the Agent has translated tool-round history for a
+     * native provider (Anthropic `tool_use`/`tool_result` blocks, Gemini
+     * `functionCall`/`functionResponse` parts).
+     *
      * @param list<array<string, mixed>> $messages
      */
     protected function requireMessages(array $messages): void
@@ -194,9 +199,12 @@ abstract class AbstractProvider implements LlmProvider
         foreach ($messages as $message) {
             if (
                 !isset($message['role'], $message['content'])
-                || !is_string($message['role']) || !is_string($message['content'])
+                || !is_string($message['role'])
+                || (!is_string($message['content']) && !is_array($message['content']))
             ) {
-                throw new AiException($this->name() . ': each message needs a string role and content.');
+                throw new AiException(
+                    $this->name() . ': each message needs a string role and string or list content.'
+                );
             }
         }
     }

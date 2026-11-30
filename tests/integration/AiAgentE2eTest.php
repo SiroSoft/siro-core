@@ -249,11 +249,6 @@ final class AiAgentE2eTest extends TestCase
                 $this->lastArgs = $arguments;
                 return 'written';
             }
-
-            public function isMutating(): bool
-            {
-                return true;
-            }
         };
     }
 
@@ -284,7 +279,7 @@ final class AiAgentE2eTest extends TestCase
 
         $tool = $this->writeTool();
         $registry = new ToolRegistry();
-        $registry->register($tool);
+        $registry->register($tool, mutating: true);
         $agent = new Agent($provider, $registry, '', [
             'approver' => static fn (string $name, array $args): bool => $name === 'write_file',
         ]);
@@ -325,7 +320,7 @@ final class AiAgentE2eTest extends TestCase
 
         $tool = $this->writeTool();
         $registry = new ToolRegistry();
-        $registry->register($tool);
+        $registry->register($tool, mutating: true);
         $agent = new Agent($provider, $registry);
 
         $result = $agent->run([['role' => 'user', 'content' => 'Write x.txt']]);
