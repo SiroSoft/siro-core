@@ -30,6 +30,15 @@ use Siro\Core\Logger;
  * logged). An optional {@see BudgetTracker} is checked before each
  * provider call and recorded after it.
  *
+ * Tool-round history is translated per provider before each call: the
+ * agent keeps its own history in the canonical OpenAI shape (assistant
+ * messages carry OpenAI wire `tool_calls`, tool results are `role: "tool"`
+ * messages), but Anthropic gets `tool_use`/`tool_result` content blocks
+ * and Gemini gets `functionCall`/`functionResponse` parts — sending the
+ * OpenAI shape to either native provider is a vendor 400 on round 2.
+ * OpenAI-compatible providers get the history unchanged. The history
+ * returned by run() stays in the canonical OpenAI shape.
+ *
  * @package Siro\Core\Ai
  */
 class Agent
@@ -123,8 +132,13 @@ class Agent
             // The provider contract types messages as role/content pairs;
             // the agent additionally carries tool_calls / tool_call_id
             // entries through the same list for tool-capable providers.
-            /** @var list<array{role: string, content: string}> $chatMessages */
-            $chatMessages = $working;
+            // Before each call the canonical history is translated into
+            // this provider's native tool-message shape (Anthropic:
+            // tool_use/tool_result blocks; Gemini:
+            // functionCall/functionResponse parts). The working history
+            // itself stays canonical.
+            /** @var list<array{role: string, content: string|list<array<string, mixed>>}> $chatMessages */
+            $chatMessages = $this->translateMessagesForProvider($working);
             $response = $this->provider->chat($chatMessages, $options);
             /** @var array<string, mixed> $data */
             $data = $response;
@@ -201,6 +215,176 @@ class Agent
             ];
         }
         return $wire;
+    }
+
+    /**
+     * Translate the canonical (OpenAI-shaped) working history into the
+     * native tool-message shape of the configured provider.
+     *
+     * Anthropic has no `role: "tool"` message: the assistant's tool calls
+     * become `tool_use` blocks and each result becomes a `tool_result`
+     * block in a `role: "user"` message. Gemini wants the call as a
+     * `functionCall` part in a `role: "model"` message and the result as a
+     * `functionResponse` part in a `role: "function"` message. Any other
+     * provider (OpenAI-compatible) takes the history unchanged.
+     *
+     * @param list<array<string, mixed>> $messages
+     * @return list<array<string, mixed>>
+     */
+    private function translateMessagesForProvider(array $messages): array
+    {
+        $name = $this->provider->name();
+        if ($name === 'anthropic') {
+            return $this->translateForAnthropic($messages);
+        }
+        if ($name === 'gemini') {
+            return $this->translateForGemini($messages);
+        }
+        return $messages;
+    }
+
+    /**
+     * Anthropic Messages API shape: assistant content is a list of blocks
+     * (`text` + `tool_use` with `input` as an object); a tool result is a
+     * `tool_result` block (with the matching `tool_use_id`) inside a
+     * `role: "user"` message. Plain user/system messages pass through.
+     *
+     * @param list<array<string, mixed>> $messages
+     * @return list<array<string, mixed>>
+     */
+    private function translateForAnthropic(array $messages): array
+    {
+        $translated = [];
+        foreach ($messages as $message) {
+            $role = $message['role'] ?? '';
+            if ($role === 'assistant' && isset($message['tool_calls']) && is_array($message['tool_calls'])) {
+                $blocks = [];
+                $content = $message['content'] ?? '';
+                if (is_string($content) && $content !== '') {
+                    $blocks[] = ['type' => 'text', 'text' => $content];
+                }
+                foreach ($message['tool_calls'] as $wireCall) {
+                    if (!is_array($wireCall)) {
+                        continue;
+                    }
+                    $call = self::wireCallToNormalized($wireCall);
+                    $blocks[] = [
+                        'type' => 'tool_use',
+                        'id' => $call['id'] ?? '',
+                        'name' => $call['name'],
+                        // `input` must be an object on the wire, never [].
+                        'input' => $call['arguments'] === [] ? new \stdClass() : $call['arguments'],
+                    ];
+                }
+                $translated[] = ['role' => 'assistant', 'content' => $blocks];
+                continue;
+            }
+            if ($role === 'tool') {
+                $toolCallId = $message['tool_call_id'] ?? null;
+                $content = $message['content'] ?? '';
+                $translated[] = [
+                    'role' => 'user',
+                    'content' => [[
+                        'type' => 'tool_result',
+                        'tool_use_id' => is_string($toolCallId) ? $toolCallId : '',
+                        'content' => is_string($content) ? $content : '',
+                    ]],
+                ];
+                continue;
+            }
+            $translated[] = $message;
+        }
+        return $translated;
+    }
+
+    /**
+     * Gemini generateContent shape: the assistant's tool calls become
+     * `functionCall` parts (`args` as an object) in a `role: "model"`
+     * message; a tool result becomes a `functionResponse` part (with the
+     * tool name and the result string) in a `role: "function"` message.
+     * Plain user/assistant messages pass through (the provider maps
+     * assistant to `model`).
+     *
+     * @param list<array<string, mixed>> $messages
+     * @return list<array<string, mixed>>
+     */
+    private function translateForGemini(array $messages): array
+    {
+        $translated = [];
+        foreach ($messages as $message) {
+            $role = $message['role'] ?? '';
+            if ($role === 'assistant' && isset($message['tool_calls']) && is_array($message['tool_calls'])) {
+                $parts = [];
+                $content = $message['content'] ?? '';
+                if (is_string($content) && $content !== '') {
+                    $parts[] = ['text' => $content];
+                }
+                foreach ($message['tool_calls'] as $wireCall) {
+                    if (!is_array($wireCall)) {
+                        continue;
+                    }
+                    $call = self::wireCallToNormalized($wireCall);
+                    $parts[] = ['functionCall' => [
+                        'name' => $call['name'],
+                        // `args` must be an object on the wire, never [].
+                        'args' => $call['arguments'] === [] ? new \stdClass() : $call['arguments'],
+                    ]];
+                }
+                $translated[] = ['role' => 'model', 'content' => $parts];
+                continue;
+            }
+            if ($role === 'tool') {
+                $name = $message['tool'] ?? '';
+                $content = $message['content'] ?? '';
+                $translated[] = [
+                    'role' => 'function',
+                    'content' => [[
+                        'functionResponse' => [
+                            'name' => is_string($name) ? $name : '',
+                            'response' => ['content' => is_string($content) ? $content : ''],
+                        ],
+                    ]],
+                ];
+                continue;
+            }
+            $translated[] = $message;
+        }
+        return $translated;
+    }
+
+    /**
+     * Decode one assistant-message tool call (OpenAI wire shape, as stored
+     * in the working history) back to the normalized
+     * `{id, name, arguments}` form the per-provider translators need.
+     * The normalized shape is accepted as a fallback.
+     *
+     * @param array<mixed, mixed> $wireCall
+     * @return array{id: string|null, name: string, arguments: array<string, mixed>}
+     */
+    private static function wireCallToNormalized(array $wireCall): array
+    {
+        $function = $wireCall['function'] ?? null;
+        if (is_array($function)) {
+            $name = $function['name'] ?? '';
+            $arguments = $function['arguments'] ?? [];
+            if (is_string($arguments)) {
+                $decoded = json_decode($arguments, true);
+                $arguments = is_array($decoded) ? $decoded : [];
+            }
+        } else {
+            $name = $wireCall['name'] ?? '';
+            $arguments = $wireCall['arguments'] ?? [];
+        }
+        if (!is_array($arguments)) {
+            $arguments = [];
+        }
+        /** @var array<string, mixed> $arguments */
+        $id = $wireCall['id'] ?? null;
+        return [
+            'id' => is_string($id) ? $id : null,
+            'name' => is_string($name) ? $name : '',
+            'arguments' => $arguments,
+        ];
     }
 
     /** @return list<array<string, mixed>> */

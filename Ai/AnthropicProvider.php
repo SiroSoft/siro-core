@@ -25,7 +25,10 @@ final class AnthropicProvider extends AbstractProvider
     }
 
     /**
-     * @param list<array{role: string, content: string}> $messages
+     * @param list<array{role: string, content: string|list<array<string, mixed>>}> $messages
+     *   Content is a string for plain messages, or a list of content blocks
+     *   (as produced by the Agent's per-provider translation) for tool
+     *   rounds — passed through verbatim to the Messages API.
      * @param array<string, mixed> $options
      * @return array{content: string, model: string, finish_reason: string|null,
      *     usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int},
