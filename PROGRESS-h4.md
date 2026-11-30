@@ -34,3 +34,4 @@ Fail-before verified by `git stash push -- Logger/LoggerInstance.php`: **10/11 F
 - phpcs on both touched files: **0 errors, 0 warnings** (3 line-length warnings fixed by wrapping).
 - `docs/LOGGER.md`: sanitization lists updated to the fixed defaults; added notes that debug()/security() contexts are recursively redacted, non-JSON bodies are redacted per key=value pair, and the intentional scope limits (other trace fields such as `path`/`url`, object values in contexts).
 - TODO: commit on `fix/audit-h4`; write `REPORT-h4.md`.
+- DONE: committed as `52dff6c` on `fix/audit-h4` (5 files, +463/−34); `REPORT-h4.md` written. No push/PR/merge/tag.

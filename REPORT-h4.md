@@ -58,4 +58,4 @@ Branch: `fix/audit-h4` (base `4543a46`, PR #114 merged). No push / PR / merge / 
 ## Open items / notes for the parent
 
 - Pre-existing test gap (not this lane, flagged): `tests/debug/DebugTest.php::testLogSanitizationHidesPasswords` never asserts anything — it looks for `error-<date>.log` directly under the log dir, but Logger writes daily logs to `daily/<Y-m>/`, so `file_exists()` is false and the test is reported risky. It also boots Logger against the repo root and leaves a custom sanitize config on the singleton.
-- No push/PR/merge/tag done, per instructions. Commit on `fix/audit-h4` to follow this report.
+- No push/PR/merge/tag done, per instructions. Committed as `52dff6c` on `fix/audit-h4`.
