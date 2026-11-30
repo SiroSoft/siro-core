@@ -78,6 +78,11 @@ final class App
         $container->instance(Router::class, $this->router);
         $container->singleton(Container::class, fn () => $container);
 
+        // Bind the Route facade to this App's real router. Without this,
+        // Route::get()/post() in a route file registered on an auto-created
+        // throwaway Router and the App dispatched 0 routes (H8).
+        Route::setRouter($this->router);
+
         // Register core services as singletons for DI
         $container->singleton(\Siro\Core\DB\DatabaseInterface::class, fn () => new \Siro\Core\DB\DatabaseInstance());
         $container->singleton(\Siro\Core\Cache\CacheInterface::class, fn () => new \Siro\Core\Cache\CacheInstance());
@@ -229,6 +234,12 @@ final class App
     {
         $app = $this;
         $router = $this->router;
+        // Bind the Route facade to this App's router before the file is
+        // required: route files using only Route::get()/post() (the
+        // documented style) must land on the router this App dispatches
+        // (H8). loadRoutes() is the single place route files are loaded,
+        // so this also covers callers that load routes without boot().
+        Route::setRouter($this->router);
         // Route files may use any of the three context variables the
         // framework documents: $app / $router (HTTP routes) and
         // $schedule (routes/schedule.php, see ScheduleRunCommand).
