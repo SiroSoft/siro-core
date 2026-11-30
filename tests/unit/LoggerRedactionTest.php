@@ -167,6 +167,15 @@ final class LoggerRedactionTest extends TestCase
         $this->assertStringContainsString('a@b.com', $content);
     }
 
+    public function testRequestLogRedactsPasswordQueryParams(): void
+    {
+        Logger::request('GET', '/login?password=MARKER&passwd=MARKER2&page=1', 200, 12.3);
+        $content = $this->readDailyLog('request');
+        $this->assertStringNotContainsString('MARKER', $content);
+        $this->assertStringNotContainsString('MARKER2', $content);
+        $this->assertStringContainsString('page=1', $content);
+    }
+
     public function testSanitizeFormBodyPreservesNonSensitivePairs(): void
     {
         $clean = Logger::sanitizeJsonBody('user=bob&api_key=MARKER&plan=free');

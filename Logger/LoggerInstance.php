@@ -48,7 +48,7 @@ final class LoggerInstance implements LoggerInterface
             'ssn',
             'passport'
         ],
-        'query' => ['token', 'key', 'secret', 'api_key', 'apikey', 'code'],
+        'query' => ['token', 'key', 'secret', 'api_key', 'apikey', 'code', 'password', 'passwd'],
     ];
 
     public function boot(string $basePath): void
