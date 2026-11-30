@@ -30,9 +30,9 @@ See [AI Coding and MCP](AI_MCP.md) for the complete workflow.
 JWT is the primary authentication mechanism. SiroPHP enforces strict token validation:
 
 - **Algorithm pinning**: The server-configured `JWT_ALGORITHM` (HS256 or RS256) is always used for verification. The `alg` header in the token itself is never trusted. This prevents alg confusion attacks.
-- **Key rotation**: `JWT::rotateKey()` increments `JWT_KEY_VERSION` and supports dual verification against the previous secret during the rotation window.
+- **Key rotation**: `JWT::rotateKey()` increments `JWT_KEY_VERSION`, switches `JWT_SECRET` to the new secret in-process (`$_ENV`/`$_SERVER`/`putenv`), and records the old secret as `JWT_PREVIOUS_SECRET` so tokens signed with it stay valid during the rotation window. The `.env` file is updated only when an `$envPath` is passed, and the previous secret is **not** persisted there — for grace across processes, set `JWT_PREVIOUS_SECRET` in the environment. The previous secret is only trusted if it passes the same strength rules as `JWT::secret()` (≥ 32 characters, no placeholder) — a short or placeholder previous secret is ignored. (`rotateKey()` itself does not validate the new secret; `JWT::secret()` enforces the strength rules when the secret is next used.)
 - **JTI blacklist**: Each token carries a unique `jti` (JWT ID). Revoked tokens are stored in `jti_blacklist:*` cache entries and checked at decode time via `JWT::isJtiBlacklisted()`.
-- **Claim validation**: Requires `sub` (user ID), `ver` (token version), `iat`, `exp`, and `type`. Tokens with missing claims are rejected.
+- **Claim validation**: Requires `sub` (user ID), `ver` (token version), `iat`, `exp`, and `type`. Tokens with missing claims are rejected — including a token with no (or an invalid) `iat`. Two leniencies to know: a token whose `exp` is exactly `now` is still accepted (expiry rejects only `exp < now`), and `iss` is set on encode (`APP_URL`, or `siro-api`) but is never checked on decode.
 - **Secret strength**: `JWT::secret()` enforces a minimum 32-character secret and rejects placeholder values.
 
 ```php
@@ -111,7 +111,7 @@ cannot override). See `docs/ROUTER.md`, "Auto-CRUD", and `UPGRADE.md`
 
 ## CSRF Protection
 
-SiroPHP implements a dual-strategy CSRF defense based on the request context:
+SiroPHP implements session-based CSRF defense:
 
 ### Session-based (Web Forms)
 
@@ -139,14 +139,15 @@ fetch('/api/data', {
 });
 ```
 
-### Double-Submit Cookie (Stateless API)
+### No stateless (double-submit-cookie) fallback
 
-When no session is available, the middleware falls back to comparing a `csrf_token` cookie with the `X-CSRF-TOKEN` or `X-XSRF-TOKEN` header using `hash_equals()` to prevent timing attacks.
-
-```php
-Route::post('/api/orders', [OrderController::class, 'store'])
-    ->middleware([CsrfMiddleware::class]);
-```
+There is **no working stateless fallback**. `CsrfMiddleware` validates the
+per-session token only; it does not validate `Origin`/`Referer`, and no code
+in the framework ever sets a `csrf_token` cookie, so a double-submit-cookie
+comparison cannot succeed. If the session cannot be started, state-changing
+requests are rejected with HTTP 419. Stateless (Bearer/API-key) APIs do not
+need CSRF protection — the cookie-based session is what CSRF targets — so do
+not rely on this middleware for them.
 
 Both strategies return HTTP 419 on mismatch.
 
@@ -329,7 +330,21 @@ $safePath = Storage::localPath($userProvidedPath);
 
 ## Logger Sanitization
 
-The logger automatically redacts sensitive data before writing to disk:
+The logger redacts sensitive data before writing to disk, **per path** (not
+blanket — see the scope below):
+
+- `error()` / `warning()` / `debug()` / `security()`: the message is run
+  through the pattern redaction, and `debug()` / `security()` contexts are
+  recursively redacted by key.
+- `trace()`: request/response headers, JSON and form-encoded bodies, and
+  `query_params` are redacted by key.
+- `request()` / `slowRequest()`: the URL path is written as-is **except**
+  that sensitive query-string values (`token`, `key`, `secret`, `api_key`,
+  `apikey`, `code`) are replaced with `[REDACTED]`. A secret embedded in a
+  path *segment* (not a query value) is not redacted — do not put secrets
+  in URL paths.
+- Free-text `Authorization: Bearer <token>` is redacted as one value
+  (`Authorization: Bearer [REDACTED]`).
 
 ### Redacted Fields
 

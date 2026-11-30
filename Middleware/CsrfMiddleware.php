@@ -18,9 +18,6 @@ final class CsrfMiddleware implements MiddlewareInterface
             return $next($request);
         }
 
-        // API/SPA: validate origin/referer header
-        $origin = $request->header('origin', '');
-        $referer = $request->header('referer', '');
         $hasSession = false;
         /** @var \Siro\Core\Session|null $session */
         $session = null;
@@ -34,7 +31,12 @@ final class CsrfMiddleware implements MiddlewareInterface
         }
 
         if (!$hasSession) {
-            // Double-submit cookie pattern for stateless API
+            // Fallback when no session could be started. Note: no code in
+            // the framework ever sets the `csrf_token` cookie this branch
+            // reads, and `Session::start()` effectively never fails, so
+            // this branch is not a working stateless mode — see
+            // docs/SECURITY.md ("CSRF Protection"). When the session
+            // cannot be started, state-changing requests are rejected (419).
             $cookieToken = isset($_COOKIE['csrf_token']) && is_string($_COOKIE['csrf_token']) ? $_COOKIE['csrf_token'] :
                 '';
             $headerToken = (string) ($request->header('X-CSRF-TOKEN', '') ?: $request->header('X-XSRF-TOKEN', ''));
