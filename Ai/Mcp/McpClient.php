@@ -44,13 +44,6 @@ final class McpClient
 
     public const CLIENT_VERSION = '1.6.0';
 
-    /**
-     * Http's own default timeout (seconds). Http::timeout() is a
-     * setter-only global with no getter, so callers that temporarily
-     * change it can only restore this framework default afterwards.
-     */
-    private const HTTP_DEFAULT_TIMEOUT = 30;
-
     private int $nextId = 1;
 
     /** @var array<string, string> */
@@ -242,19 +235,15 @@ final class McpClient
             return ($this->transport)('POST', $this->baseUrl, $payload, $headers);
         }
 
-        // Http::timeout() sets a process-global default: only touch it
-        // when this client's timeout differs from Http's own default,
-        // and restore that default afterwards (try/finally).
-        $restoreTimeout = $this->timeout !== self::HTTP_DEFAULT_TIMEOUT;
-        if ($restoreTimeout) {
-            Http::timeout($this->timeout);
-        }
+        // Http::timeout() sets a process-global default: save the
+        // previous value and restore it in finally (M7) instead of
+        // restoring a hardcoded default.
+        $previousTimeout = Http::getTimeout();
+        Http::timeout($this->timeout);
         try {
             return Http::post($this->baseUrl, $payload, $headers);
         } finally {
-            if ($restoreTimeout) {
-                Http::timeout(self::HTTP_DEFAULT_TIMEOUT);
-            }
+            Http::timeout($previousTimeout);
         }
     }
 

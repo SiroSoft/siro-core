@@ -34,6 +34,19 @@
  *   /redir-301-stream      301 Location: /stream-body (with a 301 response body
  *                          that must be discarded, never delivered)
  *   /stream-body           200 'CHUNK-1CHUNK-2'
+ *   --- post-v1.6.1 http lane (Post161HttpTest) ---
+ *   /echo-headers          200 JSON of the credential headers the server saw
+ *                          (authorization, cookie, x-api-key,
+ *                          proxy-authorization — lowercased, '' when absent)
+ *   /redir-301-cross-port  301 Location: http://127.0.0.1:{?to=PORT}/echo-headers
+ *                          (port-only origin change; M2 live test)
+ *   /redir-userinfo        301 Location: http://eviluser:evilpass@{host}/echo-headers
+ *                          (userinfo in a redirect Location; R3A-N4 live test)
+ *   /redir-multi-location  301 with TWO Location headers: first /ok, last
+ *                          /canary (R3A-N3: last wins, like curl)
+ *   /big                   200 with an 11 MB body (M3 size-cap test)
+ *   /file                  200 'DOWNLOAD-OK' (RuntimeManager::download test)
+ *   /redir-file            301 Location: /file (download redirect test)
  */
 
 declare(strict_types=1);
@@ -43,6 +56,16 @@ $ssrfRedirect = static function (string $location, int $status, string $body = '
     header('Location: ' . $location);
     header('Content-Type: text/plain');
     echo $body;
+};
+
+$ssrfEchoHeaders = static function (): void {
+    $headers = [];
+    foreach (['authorization', 'cookie', 'x-api-key', 'proxy-authorization'] as $name) {
+        $key = 'HTTP_' . strtoupper(str_replace('-', '_', $name));
+        $headers[$name] = $_SERVER[$key] ?? '';
+    }
+    header('Content-Type: application/json');
+    echo json_encode($headers);
 };
 
 $ssrfEchoMethod = static function (): void {
@@ -92,6 +115,30 @@ match ($uri) {
         header('Content-Type: text/plain');
         echo 'CHUNK-1CHUNK-2';
     })(),
+    '/echo-headers' => $ssrfEchoHeaders(),
+    '/redir-301-cross-port' => (function () use ($ssrfRedirect, $port): void {
+        $to = (string) ($_GET['to'] ?? $port);
+        $ssrfRedirect('http://127.0.0.1:' . $to . '/echo-headers', 301);
+    })(),
+    '/redir-userinfo' => (function () use ($ssrfRedirect, $host): void {
+        $ssrfRedirect('http://eviluser:evilpass@' . $host . '/echo-headers', 301);
+    })(),
+    '/redir-multi-location' => (function (): void {
+        http_response_code(301);
+        header('Location: /ok');
+        header('Location: /canary', false);
+        header('Content-Type: text/plain');
+        echo 'MULTI-LOCATION-REDIRECT-BODY';
+    })(),
+    '/big' => (function (): void {
+        header('Content-Type: text/plain');
+        echo str_repeat('x', 11 * 1024 * 1024);
+    })(),
+    '/file' => (function (): void {
+        header('Content-Type: application/octet-stream');
+        echo 'DOWNLOAD-OK';
+    })(),
+    '/redir-file' => $ssrfRedirect('/file', 301),
     default => (function (): void {
         http_response_code(404);
         echo 'not found';

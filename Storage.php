@@ -371,6 +371,7 @@ final class Storage
     {
         $cfg = self::s3Config();
         $url = self::s3ObjectUrl($path);
+        self::validateS3Url($url);
         $contentType = self::mimeType($path);
 
         $headers = [
@@ -389,6 +390,9 @@ final class Storage
                 'header' => implode("\r\n", $headers),
                 'content' => $content,
                 'ignore_errors' => true,
+                'timeout' => Http::getTimeout(),
+                'follow_location' => 0,
+                'max_redirects' => 0,
             ],
         ]);
 
@@ -405,6 +409,7 @@ final class Storage
     {
         $cfg = self::s3Config();
         $url = self::s3ObjectUrl($path);
+        self::validateS3Url($url);
 
         $headers = [
             'Date: ' . gmdate('D, d M Y H:i:s T'),
@@ -419,6 +424,9 @@ final class Storage
                 'method' => 'GET',
                 'header' => implode("\r\n", $headers),
                 'ignore_errors' => true,
+                'timeout' => Http::getTimeout(),
+                'follow_location' => 0,
+                'max_redirects' => 0,
             ],
         ]);
 
@@ -428,13 +436,26 @@ final class Storage
             \Siro\Core\Logger::error('S3 operation failed: ' . $e->getMessage());
             $result = false;
         }
-        return $result !== false ? $result : null;
+        if ($result === false) {
+            return null;
+        }
+        // Response-size limit (L1): an S3 GET must not buffer an
+        // unbounded body. Same default cap as Http (10 MB); Storage
+        // callers that need larger objects raise Http::maxResponseSize().
+        $maxSize = Http::getMaxResponseSize();
+        if ($maxSize !== null && strlen($result) > $maxSize) {
+            \Siro\Core\Logger::error('S3 operation failed: response exceeded the maximum size of '
+                . $maxSize . ' bytes');
+            return null;
+        }
+        return $result;
     }
 
     private static function s3Delete(string $path): bool
     {
         $cfg = self::s3Config();
         $url = self::s3ObjectUrl($path);
+        self::validateS3Url($url);
 
         $headers = [
             'Date: ' . gmdate('D, d M Y H:i:s T'),
@@ -449,6 +470,9 @@ final class Storage
                 'method' => 'DELETE',
                 'header' => implode("\r\n", $headers),
                 'ignore_errors' => true,
+                'timeout' => Http::getTimeout(),
+                'follow_location' => 0,
+                'max_redirects' => 0,
             ],
         ]);
 
@@ -465,6 +489,7 @@ final class Storage
     {
         $cfg = self::s3Config();
         $url = self::s3ObjectUrl($path);
+        self::validateS3Url($url);
 
         $headers = [
             'Date: ' . gmdate('D, d M Y H:i:s T'),
@@ -472,12 +497,19 @@ final class Storage
         ];
 
         $auth = self::s3Sign('HEAD', $path, $headers);
+        // L1: the computed Authorization was never sent — every HEAD
+        // against real S3 returned 403. s3Get/s3Put/s3Delete already
+        // append it; s3Exists is now consistent with them.
+        $headers[] = 'Authorization: ' . $auth;
 
         $context = stream_context_create([
             'http' => [
                 'method' => 'HEAD',
                 'header' => implode("\r\n", $headers),
                 'ignore_errors' => true,
+                'timeout' => Http::getTimeout(),
+                'follow_location' => 0,
+                'max_redirects' => 0,
             ],
         ]);
 
@@ -496,17 +528,47 @@ final class Storage
         return $statusCode >= 200 && $statusCode < 300;
     }
 
+    /**
+     * Validate an S3 object URL before any request (L1). The endpoint is
+     * operator-configured (config/env), not user input, so a private
+     * endpoint (local MinIO/S3-compatible on loopback/RFC 1918) is
+     * legitimate and the private-range check is skipped — but the shared
+     * Http validator's blocked-metadata-host check still runs, so even
+     * an encoded metadata literal (0xA9FEA9FE, …) as the endpoint is
+     * refused, and only http(s) schemes are allowed. Redirects are
+     * disabled per-method (follow_location => 0), so there is no
+     * redirect-following SSRF here at all.
+     *
+     * @throws \RuntimeException when the URL is blocked.
+     */
+    private static function validateS3Url(string $url): void
+    {
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            throw new \RuntimeException('SSRF blocked: S3 endpoint must be http(s)');
+        }
+        Http::validateUrl($url, true);
+    }
+
     private static function s3Url(string $path): string
     {
         $cfg = self::s3Config();
         $bucket = $cfg['bucket'];
         $region = $cfg['region'];
 
+        // Encode each path segment (L1): an unencoded space or special
+        // character in a key produced an invalid request URL. Plain
+        // keys are unchanged by this.
+        $encodedPath = implode('/', array_map(
+            static fn (string $segment): string => rawurlencode($segment),
+            explode('/', ltrim($path, '/'))
+        ));
+
         if ($cfg['endpoint'] !== '') {
-            return rtrim($cfg['endpoint'], '/') . '/' . ltrim($path, '/');
+            return rtrim($cfg['endpoint'], '/') . '/' . $encodedPath;
         }
 
-        return "https://{$bucket}.s3.{$region}.amazonaws.com/" . ltrim($path, '/');
+        return "https://{$bucket}.s3.{$region}.amazonaws.com/" . $encodedPath;
     }
 
     private static function s3ObjectUrl(string $path): string
@@ -540,7 +602,10 @@ final class Storage
         }
         sort($signedHeaders);
 
-        $canonicalUri = '/' . ltrim($path, '/');
+        $canonicalUri = '/' . implode('/', array_map(
+            static fn (string $segment): string => rawurlencode($segment),
+            explode('/', ltrim($path, '/'))
+        ));
         $canonicalQueryString = '';
         // Compute SHA256 hash of payload for PUT requests instead of using UNSIGNED-PAYLOAD
         $payload = $method === 'PUT'
