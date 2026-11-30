@@ -62,12 +62,17 @@ final class MakeOpenApiCommand implements \Siro\Core\Commands\CommandInterface
             return 1;
         }
 
-        // A relative --output= resolves against the project root, not
-        // the shell's working directory, so the spec never escapes
-        // the project.
-        if ($this->outputFile !== '' && !$this->isAbsolutePath($this->outputFile)) {
-            $this->outputFile = $this->basePath . DIRECTORY_SEPARATOR . $this->outputFile;
+        // R1C-N7: refuse writes outside the project root and refuse
+        // overwriting an existing file, unless --force is passed. A
+        // typo'd --output must never silently clobber an unrelated file.
+        $outputArg = $this->outputFile !== ''
+            ? $this->outputFile
+            : 'docs' . DIRECTORY_SEPARATOR . 'openapi' . DIRECTORY_SEPARATOR . 'openapi.json';
+        $resolved = $this->resolveGeneratorOutput($outputArg, $this->basePath, $this->force);
+        if ($resolved === null) {
+            return 1;
         }
+        $this->outputFile = $resolved;
 
         // Fix 1: Production safety - disabled by default
         $envFile = $this->basePath . '/.env';

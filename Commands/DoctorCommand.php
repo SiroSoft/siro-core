@@ -154,9 +154,12 @@ final class DoctorCommand implements \Siro\Core\Commands\CommandInterface
             foreach ($logFiles as $logFile) {
                 $logPath = $mainDir . DIRECTORY_SEPARATOR . $logFile;
                 $exists = file_exists($logPath);
-                $this->printCheck("Log File: main/{$logFile}", $exists ? 'Exists' : 'Missing', $exists);
-                if (!$exists) {
-                    $allPassed = false;
+                if ($exists) {
+                    $this->printCheck("Log File: main/{$logFile}", 'Exists', true);
+                } else {
+                    // F6: a fresh install has no error.log/slow.log yet —
+                    // that is normal, not a failure. Warn, do not fail.
+                    $this->write("  ⚠️  Log File: main/{$logFile}: Missing (normal on a fresh install)");
                 }
             }
 

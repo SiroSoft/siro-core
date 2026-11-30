@@ -43,7 +43,7 @@ final class DebugLastCommand implements \Siro\Core\Commands\CommandInterface
             $this
                 ->write('  ' . self::YELLOW . 'No traces found. Enable APP_DEBUG=true to capture traces.' .
                 self::RESET);
-            return 1;
+            return 0; // F9: empty result = success, not an error.
         }
 
         usort($rawFiles, fn(string $a, string $b) => filemtime($b) <=> filemtime($a));

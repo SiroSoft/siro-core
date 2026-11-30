@@ -21,6 +21,13 @@ final class MakeRepositoryCommand implements \Siro\Core\Commands\CommandInterfac
             return 1;
         }
 
+        // R1C-N5: validate the RAW name before studly()/normalize
+        // mangling — mangling silently turned '../Evil' into 'Evil'
+        // (exit 0, file written). Safety must not rest on mangling.
+        if (!$this->requireSafeGeneratorName($name, 'Repository', 'php siro make:repository UserRepository')) {
+            return 1;
+        }
+
         $class = ucfirst($this->studly($name));
         if (!str_ends_with($class, 'Repository')) {
             $class .= 'Repository';

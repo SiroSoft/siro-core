@@ -21,6 +21,13 @@ final class MakeListenerCommand implements \Siro\Core\Commands\CommandInterface
             return 1;
         }
 
+        // R1C-N5: validate the RAW name before studly()/normalize
+        // mangling — mangling silently turned '../Evil' into 'Evil'
+        // (exit 0, file written). Safety must not rest on mangling.
+        if (!$this->requireSafeGeneratorName($name, 'Listener', 'php siro make:listener SendWelcomeEmail')) {
+            return 1;
+        }
+
         $class = $this->studly($name);
         $suffix = 'Listener';
         if (!str_ends_with($class, $suffix)) {

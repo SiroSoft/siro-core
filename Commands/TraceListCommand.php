@@ -39,7 +39,7 @@ final class TraceListCommand implements \Siro\Core\Commands\CommandInterface
         $files = $this->findRecentTraceFiles($tracesDir, $limit + 10);
         if ($files === []) {
             $this->write('  No traces found.');
-            return 1;
+            return 0; // F9: empty result = success, not an error.
         }
 
         // Filter by age if --days specified
@@ -48,7 +48,7 @@ final class TraceListCommand implements \Siro\Core\Commands\CommandInterface
             $files = array_values(array_filter($files, fn(string $f): bool => filemtime($f) >= $cutoff));
             if ($files === []) {
                 $this->write('  No traces from the last ' . $days . ' day(s).');
-                return 1;
+                return 0; // F9: empty result = success, not an error.
             }
         }
 

@@ -65,9 +65,22 @@ final class TestRunCommand implements \Siro\Core\Commands\CommandInterface
             '--no-coverage'];
 
         // Parse flags, forward only whitelisted ones to PHPUnit
-        foreach ($args as $arg) {
+        $filterDisplay = [];
+        $argCount = count($args);
+        for ($i = 0; $i < $argCount; $i++) {
+            $arg = $args[$i];
             if ($arg === '-v' || $arg === '--verbose') {
                 $verbose = true;
+                continue;
+            }
+            // F13: `--filter X` (space form) used to fall through as a
+            // positional path, so the filter was silently dropped.
+            // Forward it as --filter=X like the equals form.
+            if ($arg === '--filter' && isset($args[$i + 1]) && !str_starts_with($args[$i + 1], '-')) {
+                $passthru[] = '--filter=' . $args[$i + 1];
+                $filterDisplay[] = '--filter=' . $args[$i + 1];
+                $hasFilter = true;
+                $i++;
                 continue;
             }
             // Non-flag args (file paths, etc.) are allowed (escaped for safety)
@@ -86,6 +99,7 @@ final class TestRunCommand implements \Siro\Core\Commands\CommandInterface
             if ($matched) {
                 if (str_starts_with($arg, '--filter=')) {
                     $hasFilter = true;
+                    $filterDisplay[] = $arg;
                 }
                 if (str_starts_with($arg, '--testsuite=')) {
                     $hasSuite = true;
@@ -119,7 +133,7 @@ final class TestRunCommand implements \Siro\Core\Commands\CommandInterface
 
         $this->write("  \033[1;33mPHPUnit Test Suite\033[0m");
         if ($hasFilter) {
-            $this->write("  Filter: " . implode(' ', array_filter($args, fn($a) => str_starts_with($a, '--filter='))));
+            $this->write("  Filter: " . implode(' ', $filterDisplay));
         }
         if ($hasSuite) {
             $this

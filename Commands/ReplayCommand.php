@@ -40,7 +40,7 @@ final class ReplayCommand implements \Siro\Core\Commands\CommandInterface
             $rawFiles = $this->findTraceFiles($traceDir);
             if ($rawFiles === []) {
                 $this->write('No traces found. Run an API request first.');
-                return 1;
+                return 0; // F9: empty result = success, not an error.
             }
             // filemtime() has 1-second resolution: traces created (or
             // copied) within the same second tie, and usort then keeps

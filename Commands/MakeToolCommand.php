@@ -48,6 +48,13 @@ final class MakeToolCommand implements \Siro\Core\Commands\CommandInterface
         $this->forceOverwrite = in_array('--force', $args, true);
         $isMutating = in_array('--mutating', $args, true);
 
+        // R1C-N5: validate the RAW name before studly()/normalize
+        // mangling — mangling silently turned '../Evil' into 'Evil'
+        // (exit 0, file written). Safety must not rest on mangling.
+        if (!$this->requireSafeGeneratorName($name, 'Tool', 'php siro make:tool WeatherTool')) {
+            return 1;
+        }
+
         $className = $this->studly($name);
         if (!str_ends_with($className, 'Tool')) {
             $className .= 'Tool';

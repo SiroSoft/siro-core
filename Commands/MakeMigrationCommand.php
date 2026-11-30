@@ -29,6 +29,13 @@ final class MakeMigrationCommand implements \Siro\Core\Commands\CommandInterface
             return 1;
         }
 
+        // R1C-N5: validate the RAW name before studly()/normalize
+        // mangling — mangling silently turned '../Evil' into 'Evil'
+        // (exit 0, file written). Safety must not rest on mangling.
+        if (!$this->requireSafeGeneratorName($name, 'Migration', 'php siro make:migration create_users_table')) {
+            return 1;
+        }
+
         $normalized = $this->normalizeName($name);
         $timestamp = date('Y_m_d_His');
         $filename = $timestamp . '_' . $normalized . '.php';

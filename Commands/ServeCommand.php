@@ -27,7 +27,10 @@ final class ServeCommand implements \Siro\Core\Commands\CommandInterface
     /** @param array<int, string> $args */
     public function run(array $args): int
     {
-        $host = 'localhost';
+        // F7: default to the IPv4 loopback. `localhost` resolves to ::1 on
+        // this stack, so the server bound IPv6-only and tools hitting
+        // 127.0.0.1 (including `api:test`) could not reach it.
+        $host = '127.0.0.1';
         $port = '8080';
 
         foreach ($args as $arg) {

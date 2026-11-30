@@ -41,7 +41,7 @@ final class TestRegressionCommand implements \Siro\Core\Commands\CommandInterfac
         $rawFiles = $this->findTraceFiles($tracesDir);
         if ($rawFiles === []) {
             $this->warn('No traces found.');
-            return 1;
+            return 0; // F9: empty result = success, not an error.
         }
 
         usort($rawFiles, fn(string $a, string $b) => filemtime($b) <=> filemtime($a));
@@ -79,6 +79,13 @@ final class TestRegressionCommand implements \Siro\Core\Commands\CommandInterfac
             }
 
             $host = $rawHost !== '' ? $rawHost : 'localhost:8080';
+            // R1A-note-2: never curl a host curl would resolve differently
+            // from the string in the trace (encoded IP literals). Skip the
+            // trace instead of counting it as a regression failure.
+            if (!self::isSafeReplayHost($host)) {
+                $this->write('  Skipping trace ' . $traceId . ': invalid host \'' . $host . '\'.');
+                continue;
+            }
             $url = 'http://' . $host . $path;
             $total++;
 

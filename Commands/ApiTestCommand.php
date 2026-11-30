@@ -699,7 +699,7 @@ final class ApiTestCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('');
             $this->write("  \033[1;33m{$method} {$pathOnly}\033[0m");
             $this->write("  \033[31mError: " . $e->getMessage() . "\033[0m");
-            $this->write("  File:  " . $e->getFile() . ":" . $e->getLine());
+            $this->write("  File:  " . $this->relativePath($e->getFile(), $this->basePath) . ":" . $e->getLine());
             $this->write("  Time:  " . number_format($duration, 1) . "ms");
             $this->write("  Memory: " . number_format($memory, 1) . "MB");
             $this->write('');
