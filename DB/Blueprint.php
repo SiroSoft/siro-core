@@ -10,6 +10,19 @@ use Siro\Core\Database;
 
 final class Blueprint
 {
+    /**
+     * Maximum length (in bytes) of a MySQL/MariaDB identifier (64).
+     * Auto-generated index/unique names are capped to this so the DDL the
+     * generator emits never fails on real MySQL with ERROR 1059 (42000)
+     * "Identifier name ... is too long" (M20, audit #3). PostgreSQL caps
+     * identifiers at 63 bytes and truncates with a notice instead of
+     * erroring, so a 64-byte cap is also safe there.
+     */
+    public const MAX_INDEX_NAME_LENGTH = 64;
+
+    /** Length of the deterministic hash suffix appended when truncating. */
+    private const INDEX_NAME_HASH_LENGTH = 8;
+
     private string $table;
     private string $driver;
     /** @var array<int, Column> */
@@ -21,6 +34,31 @@ final class Blueprint
     {
         $this->table = $table;
         $this->driver = $driver ?? $this->detectDriver();
+    }
+
+    /**
+     * Build the deterministic auto-generated name for an index/unique
+     * constraint: `{prefix}{table}_{col1}_{col2}...`.
+     *
+     * Names that fit within {@see MAX_INDEX_NAME_LENGTH} are returned
+     * unchanged (backwards compatible). Longer names are truncated and given
+     * a deterministic hash suffix of the full candidate name, so the result
+     * is stable across runs (same input -> same name) and distinct indexes
+     * get distinct names instead of colliding on a shared truncated prefix.
+     * Explicit user-supplied names are never passed through here and are
+     * never renamed.
+     *
+     * @param array<int, string> $columns
+     */
+    public static function autoIndexName(string $prefix, string $table, array $columns): string
+    {
+        $candidate = $prefix . $table . '_' . implode('_', $columns);
+        if (strlen($candidate) <= self::MAX_INDEX_NAME_LENGTH) {
+            return $candidate;
+        }
+        $hash = substr(hash('sha256', $candidate), 0, self::INDEX_NAME_HASH_LENGTH);
+        $keep = self::MAX_INDEX_NAME_LENGTH - self::INDEX_NAME_HASH_LENGTH - 1;
+        return substr($candidate, 0, $keep) . '_' . $hash;
     }
 
     public function setDriver(string $driver): void
@@ -208,7 +246,13 @@ final class Blueprint
         return $fk;
     }
 
-    /** @param array<int, string>|string $columns */
+    /**
+     * Add a unique constraint. With no explicit name the constraint name is
+     * auto-generated and capped to {@see MAX_INDEX_NAME_LENGTH} bytes
+     * (see {@see autoIndexName()}).
+     *
+     * @param array<int, string>|string $columns
+     */
     public function unique(array|string $columns, ?string $name = null): void
     {
         $this->commands[] = [
@@ -218,7 +262,13 @@ final class Blueprint
         ];
     }
 
-    /** @param array<int, string>|string $columns */
+    /**
+     * Add an index. With no explicit name the index name is auto-generated
+     * and capped to {@see MAX_INDEX_NAME_LENGTH} bytes
+     * (see {@see autoIndexName()}).
+     *
+     * @param array<int, string>|string $columns
+     */
     public function index(array|string $columns, ?string $name = null): void
     {
         $this->commands[] = [
@@ -594,13 +644,14 @@ final class Blueprint
             /** @var array<int, string> $columns */
             $columns = (array) ($cmd['columns'] ?? []);
             $cmdName = $cmd['name'] ?? null;
-            $name = is_string($cmdName) ? $cmdName : ('uq_' . $this->table . '_' . implode('_', $columns));
+            $name = is_string($cmdName) ? $cmdName : self::autoIndexName('uq_', $this->table, $columns);
+            $quotedName = $this->quote($name);
             if ($inline) {
-                return "CONSTRAINT {$name} UNIQUE (" . implode(', ', array_map(fn($c) => $this
+                return "CONSTRAINT {$quotedName} UNIQUE (" . implode(', ', array_map(fn($c) => $this
                     ->quote($c), $columns)) . ")";
             }
             $tableSql = $this->quote($this->table);
-            return "CREATE UNIQUE INDEX {$name} ON {$tableSql} (" . implode(', ', array_map(fn($c) => $this
+            return "CREATE UNIQUE INDEX {$quotedName} ON {$tableSql} (" . implode(', ', array_map(fn($c) => $this
                 ->quote($c), $columns)) . ")";
         }
 
@@ -608,12 +659,13 @@ final class Blueprint
             /** @var array<int, string> $columns */
             $columns = (array) ($cmd['columns'] ?? []);
             $cmdName = $cmd['name'] ?? null;
-            $name = is_string($cmdName) ? $cmdName : ('idx_' . $this->table . '_' . implode('_', $columns));
+            $name = is_string($cmdName) ? $cmdName : self::autoIndexName('idx_', $this->table, $columns);
+            $quotedName = $this->quote($name);
             if ($inline) {
-                return "INDEX {$name} (" . implode(', ', array_map(fn($c) => $this->quote($c), $columns)) . ")";
+                return "INDEX {$quotedName} (" . implode(', ', array_map(fn($c) => $this->quote($c), $columns)) . ")";
             }
             $tableSql = $this->quote($this->table);
-            return "CREATE INDEX {$name} ON {$tableSql} (" . implode(', ', array_map(fn($c) => $this
+            return "CREATE INDEX {$quotedName} ON {$tableSql} (" . implode(', ', array_map(fn($c) => $this
                 ->quote($c), $columns)) . ")";
         }
 
