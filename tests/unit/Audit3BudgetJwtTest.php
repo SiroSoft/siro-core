@@ -9,6 +9,12 @@ use Siro\Core\Ai\Budget\BudgetTracker;
 use Siro\Core\Auth\JWT;
 use Siro\Core\Env;
 
+// The C6 test below instantiates DocsHighAudit2Test directly; load it so
+// this file also passes standalone (in full-suite runs it is already
+// loaded and require_once is a no-op). Without this, the file errors
+// when run on its own (QC catch on the assembly tree).
+require_once __DIR__ . '/DocsHighAudit2Test.php';
+
 /**
  * Regression tests for audit #3 R1B C5, C6, C8 (budget-jwt lane).
  *
