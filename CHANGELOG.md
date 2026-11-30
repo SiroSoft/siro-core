@@ -1,6 +1,6 @@
 # Changelog — siro-core
 
-## Unreleased (v1.6.1)
+## v1.6.1 (2026-11-30)
 
 ### Fixed
 - AI track (G9, audit H1): the agent approval gate no longer trusts the
