@@ -19,6 +19,10 @@ use Siro\Core\Logger;
  * that returns false, the tool is NOT executed — a tool-result message
  * saying so is appended instead, the tool name is recorded in `blocked`,
  * and the event is audit-logged. Read-only tools run without approval.
+ * Whether a tool is mutating is declared by the application at
+ * registration time (ToolRegistry::register() with `mutating: true`);
+ * the agent never asks the tool object — a tool cannot self-report as
+ * read-only to dodge the gate.
  *
  * Every tool execution and every block is audit-logged via
  * {@see Logger::security()} with redacted arguments (key/token/password/
@@ -316,7 +320,9 @@ class Agent
             throw new AiException("Unknown tool '{$name}'.");
         }
 
-        if ($tool->isMutating()) {
+        // Mutability comes from the registry's registration-time flag,
+        // never from the tool object (a tool must not self-report).
+        if ($this->registry->isMutating($name)) {
             $approved = $this->approver !== null && ($this->approver)($name, $arguments) === true;
             if (!$approved) {
                 $blocked[] = $name;

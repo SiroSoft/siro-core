@@ -61,7 +61,7 @@ over the existing `Http` client, keys are encrypted via `Encrypter`.
 | `SseResponse` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
 | `StructuredOutput` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
 | `Agent` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
-| `Tool` (interface) | `Siro\Core\Ai` | 5 | EXPERIMENTAL (v1.6.0: G9 AI track) |
+| `Tool` (interface) | `Siro\Core\Ai` | 4 | EXPERIMENTAL (v1.6.0: G9 AI track) |
 | `ToolRegistry` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
 | `Embeddings` | `Siro\Core\Ai` | — | EXPERIMENTAL (v1.6.0: G9 AI track) |
 | `VectorStore` (interface) | `Siro\Core\Ai` | 1 | EXPERIMENTAL (v1.6.0: G9 AI track) |

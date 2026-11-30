@@ -11,6 +11,23 @@ against v0.41.x continues to work unchanged.
 
 ---
 
+## v1.6.0 → v1.6.1 (unreleased)
+
+**Breaking change inside the EXPERIMENTAL `Ai/` track only (audit H1
+fix); no changes to any stable API.** `Tool::isMutating()` is removed:
+mutability is no longer self-reported by the tool — it is declared by
+the application at registration time,
+`$registry->register($tool, mutating: true)`. If you implemented `Tool`,
+delete your `isMutating()` method. If you registered a mutating tool,
+pass `mutating: true` at registration (previously the tool reported
+it). Read-only tools still run without approval; mutating tools still
+require an approver. `make:tool --mutating` now generates the
+registration snippet with `mutating: true` instead of an `isMutating()`
+stub. A tool registered as read-only is trusted as read-only — register
+third-party or unreviewed tools as mutating.
+
+---
+
 ## v1.5.3 → v1.6.0 (2026-11-29)
 
 **There are no breaking changes from v1.5.3 to v1.6.0.** This is a
