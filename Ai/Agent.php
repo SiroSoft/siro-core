@@ -40,6 +40,11 @@ use Siro\Core\Logger;
  * messages), but Anthropic gets `tool_use`/`tool_result` content blocks
  * and Gemini gets `functionCall`/`functionResponse` parts — sending the
  * OpenAI shape to either native provider is a vendor 400 on round 2.
+ * All tool results of one round merge into a single message/content:
+ * Anthropic requires strict user/assistant alternation, and Gemini
+ * requires all `functionResponse` parts in one `user` content, in the
+ * same order as the `functionCall` parts (its `Content.role` is only
+ * `user`/`model` — the legacy `role: "function"` is never sent).
  * OpenAI-compatible providers get the history unchanged. The history
  * returned by run() stays in the canonical OpenAI shape.
  *
@@ -232,8 +237,11 @@ class Agent
      * Anthropic has no `role: "tool"` message: the assistant's tool calls
      * become `tool_use` blocks and each result becomes a `tool_result`
      * block in a `role: "user"` message. Gemini wants the call as a
-     * `functionCall` part in a `role: "model"` message and the result as a
-     * `functionResponse` part in a `role: "function"` message. Any other
+     * `functionCall` part in a `role: "model"` message and the results as
+     * `functionResponse` parts in a single `role: "user"` content
+     * (Google's current documented shape: `Content.role` is only
+     * `user`/`model`, and parallel calls return all `functionResponse`
+     * parts in one content, in matching order). Any other
      * provider (OpenAI-compatible) takes the history unchanged.
      *
      * @param list<array<string, mixed>> $messages
@@ -255,7 +263,10 @@ class Agent
      * Anthropic Messages API shape: assistant content is a list of blocks
      * (`text` + `tool_use` with `input` as an object); a tool result is a
      * `tool_result` block (with the matching `tool_use_id`) inside a
-     * `role: "user"` message. Plain user/system messages pass through.
+     * `role: "user"` message. All `tool_result` blocks of one round merge
+     * into a SINGLE `user` message, in call order: consecutive `user`
+     * messages violate Anthropic's strict user/assistant alternation
+     * (400). Plain user/system messages pass through.
      *
      * @param list<array<string, mixed>> $messages
      * @return list<array<string, mixed>>
@@ -263,9 +274,19 @@ class Agent
     private function translateForAnthropic(array $messages): array
     {
         $translated = [];
+        /** @var list<array<string, mixed>> $pendingResults */
+        $pendingResults = [];
+        $flush = static function () use (&$translated, &$pendingResults): void {
+            if ($pendingResults === []) {
+                return;
+            }
+            $translated[] = ['role' => 'user', 'content' => $pendingResults];
+            $pendingResults = [];
+        };
         foreach ($messages as $message) {
             $role = $message['role'] ?? '';
             if ($role === 'assistant' && isset($message['tool_calls']) && is_array($message['tool_calls'])) {
+                $flush();
                 $blocks = [];
                 $content = $message['content'] ?? '';
                 if (is_string($content) && $content !== '') {
@@ -290,27 +311,32 @@ class Agent
             if ($role === 'tool') {
                 $toolCallId = $message['tool_call_id'] ?? null;
                 $content = $message['content'] ?? '';
-                $translated[] = [
-                    'role' => 'user',
-                    'content' => [[
-                        'type' => 'tool_result',
-                        'tool_use_id' => is_string($toolCallId) ? $toolCallId : '',
-                        'content' => is_string($content) ? $content : '',
-                    ]],
+                // Accumulate: flushed as one merged user message, so a
+                // multi-tool round never emits consecutive user messages.
+                $pendingResults[] = [
+                    'type' => 'tool_result',
+                    'tool_use_id' => is_string($toolCallId) ? $toolCallId : '',
+                    'content' => is_string($content) ? $content : '',
                 ];
                 continue;
             }
+            $flush();
             $translated[] = $message;
         }
+        $flush();
         return $translated;
     }
 
     /**
      * Gemini generateContent shape: the assistant's tool calls become
      * `functionCall` parts (`args` as an object) in a `role: "model"`
-     * message; a tool result becomes a `functionResponse` part (with the
-     * tool name and the result string) in a `role: "function"` message.
-     * Plain user/assistant messages pass through (the provider maps
+     * message; tool results become `functionResponse` parts (with the
+     * tool name and the result string) in a single `role: "user"` content.
+     * `Content.role` supports only `user`/`model` — the legacy
+     * `role: "function"` is never sent — and all `functionResponse` parts
+     * of one round go in that one content, in the same order as the
+     * `functionCall` parts, so user/model alternation holds. Plain
+     * user/assistant messages pass through (the provider maps
      * assistant to `model`).
      *
      * @param list<array<string, mixed>> $messages
@@ -319,9 +345,19 @@ class Agent
     private function translateForGemini(array $messages): array
     {
         $translated = [];
+        /** @var list<array<string, mixed>> $pendingResponses */
+        $pendingResponses = [];
+        $flush = static function () use (&$translated, &$pendingResponses): void {
+            if ($pendingResponses === []) {
+                return;
+            }
+            $translated[] = ['role' => 'user', 'content' => $pendingResponses];
+            $pendingResponses = [];
+        };
         foreach ($messages as $message) {
             $role = $message['role'] ?? '';
             if ($role === 'assistant' && isset($message['tool_calls']) && is_array($message['tool_calls'])) {
+                $flush();
                 $parts = [];
                 $content = $message['content'] ?? '';
                 if (is_string($content) && $content !== '') {
@@ -344,19 +380,21 @@ class Agent
             if ($role === 'tool') {
                 $name = $message['tool'] ?? '';
                 $content = $message['content'] ?? '';
-                $translated[] = [
-                    'role' => 'function',
-                    'content' => [[
-                        'functionResponse' => [
-                            'name' => is_string($name) ? $name : '',
-                            'response' => ['content' => is_string($content) ? $content : ''],
-                        ],
-                    ]],
+                // Accumulate: flushed as one merged user content, so a
+                // multi-tool round never emits consecutive contents and
+                // the parts stay in call order.
+                $pendingResponses[] = [
+                    'functionResponse' => [
+                        'name' => is_string($name) ? $name : '',
+                        'response' => ['content' => is_string($content) ? $content : ''],
+                    ],
                 ];
                 continue;
             }
+            $flush();
             $translated[] = $message;
         }
+        $flush();
         return $translated;
     }
 
