@@ -339,12 +339,19 @@ blanket — see the scope below):
 - `trace()`: request/response headers, JSON and form-encoded bodies, and
   `query_params` are redacted by key.
 - `request()` / `slowRequest()`: the URL path is written as-is **except**
-  that sensitive query-string values (`token`, `key`, `secret`, `api_key`,
-  `apikey`, `code`) are replaced with `[REDACTED]`. A secret embedded in a
-  path *segment* (not a query value) is not redacted — do not put secrets
-  in URL paths.
-- Free-text `Authorization: Bearer <token>` is redacted as one value
-  (`Authorization: Bearer [REDACTED]`).
+  that sensitive query-string values (`password`, `passwd`, `pass`, `token`,
+  `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `secretkey`,
+  `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`,
+  `credit_card`, `credit-card`, `card_number`, `cvv`, `pin`, `ssn`,
+  `passport`, `session_id`, `sessionid`, `code`) are replaced with
+  `[REDACTED]`. The same redaction applies to `#fragment` key=value pairs
+  and to `;`-separated params. A secret embedded in a path *segment* (not a
+  query value) is not redacted — do not put secrets in URL paths.
+- Free-text `Authorization: <scheme> <credentials>` is redacted as one value
+  for any scheme (`Bearer`, `Basic`, `Digest`, …) — `Authorization: Bearer
+  [REDACTED]`. `Cookie: … session=…` values and space-separated forms such
+  as `secret <value>` / `password is <value>` (token-shaped values) are
+  redacted too.
 
 ### Redacted Fields
 
@@ -352,7 +359,7 @@ blanket — see the scope below):
 |---|---|
 | Body | `password`, `token`, `otp`, `secret`, `credit_card`, `card_number`, `cvv`, `pin`, `ssn`, `passport` |
 | Headers | `authorization`, `cookie`, `x-api-key`, `x-csrf-token`, `session-id` |
-| Query | `token`, `key`, `secret`, `api_key`, `code` |
+| Query | `password`, `passwd`, `pass`, `token`, `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `secretkey`, `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`, `credit_card`, `credit-card`, `card_number`, `cvv`, `pin`, `ssn`, `passport`, `session_id`, `sessionid`, `code` |
 
 ### Methods
 
