@@ -11,7 +11,7 @@ against v0.41.x continues to work unchanged.
 
 ---
 
-## v1.6.0 → v1.6.1 (unreleased)
+## v1.6.0 → v1.6.1 (2026-11-30)
 
 **Breaking change inside the EXPERIMENTAL `Ai/` track only (audit H1
 fix); no changes to any stable API.** `Tool::isMutating()` is removed:
