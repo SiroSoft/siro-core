@@ -28,6 +28,9 @@ abstract class AbstractProvider implements LlmProvider
 
     /**
      * @param (callable(string, string, array<string, mixed>, array<string, string>): HttpResponse)|null $transport
+     * @param string|null $embeddingModelName Model used for embeddings()
+     *   (M28): when set it overrides the chat model for embedding
+     *   calls only; null means "use the chat model".
      */
     public function __construct(
         protected string $baseUrl,
@@ -35,6 +38,7 @@ abstract class AbstractProvider implements LlmProvider
         protected string $model,
         protected int $timeout = 30,
         ?callable $transport = null,
+        protected ?string $embeddingModelName = null,
     ) {
         $this->baseUrl = rtrim($baseUrl, '/');
         $this->transport = $transport;
@@ -43,6 +47,17 @@ abstract class AbstractProvider implements LlmProvider
     public function lastError(): ?string
     {
         return $this->error;
+    }
+
+    /**
+     * The model embeddings() posts: the configured embedding model
+     * when one was given, otherwise the chat model (M28 fallback).
+     */
+    protected function embeddingModel(): string
+    {
+        return $this->embeddingModelName !== null && $this->embeddingModelName !== ''
+            ? $this->embeddingModelName
+            : $this->model;
     }
 
     /**

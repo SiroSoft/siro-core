@@ -38,15 +38,36 @@ final class AnthropicProvider extends AbstractProvider
     {
         $this->requireMessages($messages);
 
-        $system = null;
+        // Multiple system messages are merged (concatenated with
+        // blank lines), not last-wins: the Messages API takes a
+        // single system prompt, and silently dropping all but the
+        // last system message loses instructions.
+        $systems = [];
         $converted = [];
         foreach ($messages as $message) {
             if ($message['role'] === 'system') {
-                $system = $message['content'];
+                $content = $message['content'];
+                if (is_string($content)) {
+                    if ($content !== '') {
+                        $systems[] = $content;
+                    }
+                } else {
+                    // A list of content blocks: join the text blocks.
+                    $text = '';
+                    foreach ($content as $block) {
+                        if (isset($block['text']) && is_string($block['text'])) {
+                            $text .= $block['text'];
+                        }
+                    }
+                    if ($text !== '') {
+                        $systems[] = $text;
+                    }
+                }
                 continue;
             }
             $converted[] = ['role' => $message['role'], 'content' => $message['content']];
         }
+        $system = $systems !== [] ? implode("\n\n", $systems) : null;
         if ($converted === []) {
             throw new AiException('anthropic: at least one non-system message is required.');
         }
@@ -167,10 +188,17 @@ final class AnthropicProvider extends AbstractProvider
         if (!is_array($input)) {
             throw new AiException("anthropic: tool_use input for tool '{$name}' must be an object.");
         }
+        // A JSON list is not a tool-arguments object (M5). An empty
+        // list ([]) is the empty object, as elsewhere.
+        if (array_is_list($input) && $input !== []) {
+            throw new AiException("anthropic: tool_use input for tool '{$name}' must be an object, got a list.");
+        }
         $id = $block['id'] ?? null;
         /** @var array<string, mixed> $input */
         return [
-            'id' => is_string($id) ? $id : '',
+            // A missing or empty-string id is normalised to a
+            // generated unique id (R3B-N12).
+            'id' => is_string($id) && $id !== '' ? $id : ToolCallId::generate(),
             'name' => $name,
             'arguments' => $input,
         ];

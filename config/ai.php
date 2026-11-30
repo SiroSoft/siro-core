@@ -22,6 +22,16 @@ return [
     // Default chat model for the default provider.
     'model' => Env::get('AI_MODEL', 'gpt-4o-mini'),
 
+    // Embedding model (M28). Embeddings previously posted the chat
+    // model, which 404s on /v1/embeddings for chat-only models
+    // (e.g. gpt-4o-mini has no embeddings endpoint under that name in
+    // some vendors). Set AI_EMBEDDING_MODEL (or a per-provider
+    // 'embedding_model' below) to a real embedding model, e.g.
+    // text-embedding-3-small for OpenAI-compatible providers or
+    // text-embedding-004 for Gemini. When unset, embeddings fall back
+    // to the chat model, as before.
+    'embedding_model' => Env::get('AI_EMBEDDING_MODEL', null),
+
     // HTTP timeout per provider call, in seconds.
     'timeout' => (int) (Env::get('AI_TIMEOUT', '30') ?? '30'),
 
@@ -56,6 +66,7 @@ return [
             'base_url' => Env::get('AI_BASE_URL', 'https://api.openai.com/v1'),
             'key' => Env::get('AI_API_KEY', ''),
             'model' => Env::get('AI_MODEL', 'gpt-4o-mini'),
+            'embedding_model' => Env::get('AI_EMBEDDING_MODEL', null),
         ],
         'anthropic' => [
             'driver' => 'anthropic',
@@ -68,6 +79,7 @@ return [
             'base_url' => Env::get('AI_GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com'),
             'key' => Env::get('AI_GEMINI_API_KEY', ''),
             'model' => Env::get('AI_GEMINI_MODEL', 'gemini-2.5-flash'),
+            'embedding_model' => Env::get('AI_GEMINI_EMBEDDING_MODEL', null),
         ],
     ],
 ];

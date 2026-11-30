@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Siro\Core\Ai;
 
 use Siro\Core\Ai\Budget\BudgetTracker;
+use Siro\Core\Audit;
 use Siro\Core\Logger;
 
 /**
@@ -27,12 +28,28 @@ use Siro\Core\Logger;
  * Every tool execution and every block is audit-logged via
  * {@see Logger::security()} with redacted arguments (key/token/password/
  * secret-like fields are replaced with `[REDACTED]` — keys are never
- * logged). An optional {@see BudgetTracker} reserves the estimated
- * tokens before each provider call (atomically, so parallel agents
+ * logged) and via the tamper-evident JSONL trail
+ * {@see \Siro\Core\Audit::log()} (`ai.tool.executed` / `ai.tool.blocked` /
+ * `ai.tool.error`, same redacted arguments). An optional
+ * {@see BudgetTracker} reserves the estimated tokens before each provider call (atomically, so parallel agents
  * cannot both pass the budget) and settles the reservation against the
  * provider-reported actual usage after it. A failed provider call keeps
  * its reservation: the estimate was already admitted against the
  * budget, so failures are fail-safe rather than free.
+ *
+ * Tool-call ids: a provider may omit the id, send `""`, or (Gemini)
+ * reuse the tool name — all three are normalised here to a generated
+ * unique id (`call_…`, see {@see ToolCallId}), so the assistant message
+ * and the tool-result message always carry a distinct, non-empty id.
+ *
+ * Result shape: `run()` returns `content`, `messages`, `usage`,
+ * `rounds`, `blocked`, and `truncated`. `truncated` is true only when
+ * the loop stopped at `maxRounds` while the provider still wanted
+ * another tool round (the last round's tool results ARE in `messages`,
+ * but no final answer was produced). A tool (or the approver) that
+ * throws does NOT abort the run: the exception is converted into a
+ * tool-result message (`Tool '<name>' failed: <message>`) so the
+ * provider can react, and the loop continues.
  *
  * Tool-round history is translated per provider before each call: the
  * agent keeps its own history in the canonical OpenAI shape (assistant
@@ -108,7 +125,13 @@ class Agent
      * @param list<array<string, mixed>> $messages
      * @return array{content: string, messages: list<array<string, mixed>>,
      *   usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int},
-     *   rounds: int, blocked: list<string>}
+     *   rounds: int, blocked: list<string>, truncated: bool}
+     *
+     * `truncated` is true when the loop hit `maxRounds` while the
+     * provider still requested a tool round (no final answer was
+     * produced); false when the provider answered in plain text. A
+     * throwing tool/approver never aborts the run — see the class
+     * docblock for the error-result shape.
      *
      * @throws AiException on budget exhaustion or a malformed provider response.
      */
@@ -124,6 +147,7 @@ class Agent
         $blocked = [];
         $content = '';
         $rounds = 0;
+        $truncated = false;
 
         for ($round = 1; $round <= $this->maxRounds; $round++) {
             $rounds = $round;
@@ -195,6 +219,13 @@ class Agent
             foreach ($toolCalls as $call) {
                 $working[] = $this->executeToolCall($call, $blocked);
             }
+
+            // The loop only reaches here when the provider requested
+            // another tool round: if this was the last allowed round,
+            // the run ends capped, with no final answer.
+            if ($round === $this->maxRounds) {
+                $truncated = true;
+            }
         }
 
         return [
@@ -203,6 +234,7 @@ class Agent
             'usage' => $usage,
             'rounds' => $rounds,
             'blocked' => $blocked,
+            'truncated' => $truncated,
         ];
     }
 
@@ -210,7 +242,7 @@ class Agent
      * Encode parsed tool calls back to the OpenAI wire shape, for
      * inclusion in the assistant message of the follow-up request.
      *
-     * @param list<array{id: string|null, name: string, arguments: array<string, mixed>}> $toolCalls
+     * @param list<array{id: string, name: string, arguments: array<string, mixed>}> $toolCalls
      * @return list<array{id: string, type: string, function: array{name: string, arguments: string}}>
      */
     private static function toWireToolCalls(array $toolCalls): array
@@ -222,7 +254,7 @@ class Agent
             // reject a non-object arguments string.
             $encoded = $call['arguments'] === [] ? '{}' : json_encode($call['arguments']);
             $wire[] = [
-                'id' => $call['id'] ?? '',
+                'id' => $call['id'],
                 'type' => 'function',
                 'function' => [
                     'name' => $call['name'],
@@ -471,7 +503,7 @@ class Agent
      * still return it verbatim keep working.
      *
      * @param array<string, mixed> $data
-     * @return list<array{id: string|null, name: string, arguments: array<string, mixed>}>
+     * @return list<array{id: string, name: string, arguments: array<string, mixed>}>
      *
      * @throws AiException on malformed tool_calls (not a list, missing
      *   name, non-object arguments, or an unknown tool name).
@@ -524,10 +556,24 @@ class Agent
                     "Malformed tool_call arguments for tool '{$name}': expected an object."
                 );
             }
+            // A JSON array is not a tool-arguments object — the string
+            // form ("[1,2,3]") was already rejected above; the
+            // already-decoded array form ([1,2,3]) must be rejected
+            // here too, not executed. An empty list ([]) is the empty
+            // object, as elsewhere.
+            if (array_is_list($arguments) && $arguments !== []) {
+                throw new AiException(
+                    "Malformed tool_call arguments for tool '{$name}': expected a JSON object."
+                );
+            }
             /** @var array<string, mixed> $arguments */
+            // A missing or empty-string id is normalised to a generated
+            // unique id (M4/R3B-N12): the wire shape and the tool
+            // result must never carry "" (or the tool name, as Gemini
+            // does), or two calls in one round collide.
             $id = $entry['id'] ?? null;
             $calls[] = [
-                'id' => is_string($id) ? $id : null,
+                'id' => is_string($id) && $id !== '' ? $id : ToolCallId::generate(),
                 'name' => $name,
                 'arguments' => $arguments,
             ];
@@ -539,6 +585,13 @@ class Agent
     /**
      * Execute one parsed tool call, enforcing the approval gate.
      *
+     * A throwing tool (or approver) never aborts the run: the exception
+     * is converted into a tool-result message (`Tool '<name>' failed:
+     * <message>`) so the provider can react, and the loop continues.
+     * An approver that throws is fail-closed — the tool is not run.
+     * Every outcome is audit-logged to the JSONL trail as well as to
+     * the security logger (M26); arguments are redacted in both.
+     *
      * @param array{id: string|null, name: string, arguments: array<string, mixed>} $call
      * @param list<string> $blocked
      * @return array<string, mixed> The tool-result message to append.
@@ -547,6 +600,7 @@ class Agent
     {
         $name = $call['name'];
         $arguments = $call['arguments'];
+        $redacted = self::redactArguments($arguments);
 
         // parseToolCalls() already verified the tool exists.
         $tool = $this->registry->get($name);
@@ -557,22 +611,56 @@ class Agent
         // Mutability comes from the registry's registration-time flag,
         // never from the tool object (a tool must not self-report).
         if ($this->registry->isMutating($name)) {
-            $approved = $this->approver !== null && ($this->approver)($name, $arguments) === true;
+            try {
+                $approved = $this->approver !== null && ($this->approver)($name, $arguments) === true;
+            } catch (\Throwable $e) {
+                // Fail closed, but do not abort the run: report the
+                // approval failure as a tool error result.
+                $message = "Tool '{$name}' failed: approval check failed: " . $e->getMessage();
+                Logger::security('ai.tool.error', [
+                    'tool' => $name,
+                    'arguments' => $redacted,
+                    'error' => substr($e->getMessage(), 0, 200),
+                ]);
+                Audit::log('ai.tool.error', [
+                    'tool' => $name,
+                    'arguments' => $redacted,
+                    'error' => substr($e->getMessage(), 0, 200),
+                ]);
+                return $this->toolMessage($call, $message);
+            }
             if (!$approved) {
                 $blocked[] = $name;
                 Logger::security('ai.tool.blocked', [
                     'tool' => $name,
-                    'arguments' => self::redactArguments($arguments),
+                    'arguments' => $redacted,
                 ]);
+                Audit::log('ai.tool.blocked', ['tool' => $name, 'arguments' => $redacted]);
                 return $this->toolMessage($call, "Tool '{$name}' requires approval and was not run.");
             }
         }
 
-        $result = $tool->handle($arguments);
+        try {
+            $result = $tool->handle($arguments);
+        } catch (\Throwable $e) {
+            $message = "Tool '{$name}' failed: " . $e->getMessage();
+            Logger::security('ai.tool.error', [
+                'tool' => $name,
+                'arguments' => $redacted,
+                'error' => substr($e->getMessage(), 0, 200),
+            ]);
+            Audit::log('ai.tool.error', [
+                'tool' => $name,
+                'arguments' => $redacted,
+                'error' => substr($e->getMessage(), 0, 200),
+            ]);
+            return $this->toolMessage($call, $message);
+        }
         Logger::security('ai.tool.executed', [
             'tool' => $name,
-            'arguments' => self::redactArguments($arguments),
+            'arguments' => $redacted,
         ]);
+        Audit::log('ai.tool.executed', ['tool' => $name, 'arguments' => $redacted]);
 
         return $this->toolMessage($call, self::resultToString($result));
     }
