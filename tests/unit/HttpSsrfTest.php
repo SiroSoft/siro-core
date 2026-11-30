@@ -27,6 +27,23 @@ use Siro\Core\Tests\TestCase;
  * the loopback-block tests need a public redirector, so they use tinyurl.com
  * / postman-echo.com and are skipped when there is no internet or the
  * redirector stops behaving as expected.
+ *
+ * C1 (audit round 3, 30 Nov 2026): the Alicloud metadata IP 100.100.100.200
+ * was reachable via encoded IP literals. Two root causes: (1) 100.64.0.0/10
+ * (CGNAT, RFC 6598) was missing from the private ranges and isPrivateIp()
+ * never consulted PRIVATE_CIDR for IPv4 at all (it relied on filter_var's
+ * NO_PRIV_RANGE / NO_RES_RANGE flags, which do not cover CGNAT); (2)
+ * validateUrl() compared BLOCKED_HOSTS against the RAW host string before
+ * numeric-literal parsing, so 0x646464c8 / 1684301000 / octal forms never
+ * matched '100.100.100.200' — and the allowPrivateIp() early return sits
+ * after that check, so even the incidental range block for 169.254.169.254
+ * vanished when private IPs were opted in. The fix canonicalizes the host
+ * before the BLOCKED_HOSTS check and makes isPrivateIp() consult
+ * PRIVATE_CIDR (now incl. 100.64.0.0/10 and 169.254.0.0/16) for IPv4 too.
+ * The metadata-literal tests below run against the LOCAL mock server, so
+ * they need no internet: allowPrivateIp(true) lets the test reach the
+ * mock server, and the canonical BLOCKED_HOSTS check must still fire on
+ * the encoded redirect target.
  */
 final class HttpSsrfTest extends TestCase
 {
@@ -102,6 +119,101 @@ final class HttpSsrfTest extends TestCase
         Http::stream('GET', 'http://0x7f000001:9/x');
     }
 
+    // --- C1: metadata IPs in encoded forms (direct + stream) ---
+    //
+    // Both metadata endpoints, every inet_aton encoding curl understands:
+    // hex / decimal / octal single numbers, dotted octal, short forms
+    // (a.b.c / a.b), and trailing-dot dotted quads. The Alicloud rows are
+    // the C1 hole: on the base commit they pass validateUrl() and the
+    // request is actually attempted (proxy 'Empty reply from server').
+    // The AWS rows were blocked incidentally via filter_var NO_RES_RANGE;
+    // they pin the behaviour and, with allowPrivateIp(true) below, prove
+    // the canonical BLOCKED_HOSTS check (the range check is skipped
+    // there, so only the canonical comparison can block them).
+
+    /** @return list<array{string}> */
+    public static function metadataLiteralProvider(): array
+    {
+        return [
+            // Alicloud 100.100.100.200
+            ['http://0x646464c8:9/x'],
+            ['http://1684301000:9/x'],
+            ['http://014431062310:9/x'],
+            ['http://0144.0144.0144.0310:9/x'],
+            ['http://100.100.100.200:9/x'],
+            ['http://100.100.100.200.:9/x'],
+            ['http://100.100.25800:9/x'],
+            ['http://100.6579400:9/x'],
+            // AWS/GCP/Azure 169.254.169.254
+            ['http://0xa9fea9fe:9/x'],
+            ['http://2852039166:9/x'],
+            ['http://025177524776:9/x'],
+            ['http://0251.0376.0251.0376:9/x'],
+            ['http://169.254.169.254:9/x'],
+            ['http://169.254.169.254.:9/x'],
+            ['http://169.254.43518:9/x'],
+            ['http://169.16689662:9/x'],
+        ];
+    }
+
+    #[DataProvider('metadataLiteralProvider')]
+    public function testMetadataLiteralFormsBlocked(string $url): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/SSRF blocked/');
+        Http::get($url);
+    }
+
+    #[DataProvider('metadataLiteralProvider')]
+    public function testMetadataLiteralFormsBlockedWhenPrivateIpAllowed(string $url): void
+    {
+        // The BLOCKED_HOSTS check runs BEFORE the allowPrivateIp() early
+        // return, so a metadata endpoint stays blocked even for an
+        // opted-in caller. On the base commit every row here passes
+        // validation and the request is attempted instead.
+        Http::allowPrivateIp(true);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/SSRF blocked/');
+        Http::get($url);
+    }
+
+    public function testStreamMetadataLiteralBlocked(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/SSRF blocked/');
+        Http::stream('GET', 'http://0x646464c8:9/x');
+    }
+
+    public function testStreamMetadataLiteralBlockedWhenPrivateIpAllowed(): void
+    {
+        Http::allowPrivateIp(true);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/SSRF blocked/');
+        Http::stream('GET', 'http://0xa9fea9fe:9/x');
+    }
+
+    public function testIsPrivateIpCoversCgnatAndLinkLocal(): void
+    {
+        $method = new ReflectionMethod(Http::class, 'isPrivateIp');
+        // CGNAT 100.64.0.0/10 — the C1 gap (Alicloud metadata lives here).
+        $this->assertTrue($method->invoke(null, '100.100.100.200'));
+        $this->assertTrue($method->invoke(null, '100.64.0.1'));
+        $this->assertTrue($method->invoke(null, '100.127.255.255'));
+        $this->assertFalse($method->invoke(null, '100.128.0.1'));
+        // Link-local 169.254.0.0/16 — AWS/GCP/Azure metadata lives here.
+        $this->assertTrue($method->invoke(null, '169.254.169.254'));
+        $this->assertTrue($method->invoke(null, '169.254.0.1'));
+        $this->assertFalse($method->invoke(null, '169.253.255.255'));
+        // Pre-existing ranges still covered; public still passes.
+        $this->assertTrue($method->invoke(null, '127.0.0.1'));
+        $this->assertTrue($method->invoke(null, '10.0.0.5'));
+        $this->assertTrue($method->invoke(null, '192.168.1.1'));
+        $this->assertTrue($method->invoke(null, '0.0.0.0'));
+        $this->assertTrue($method->invoke(null, '::1'));
+        $this->assertTrue($method->invoke(null, 'fc00::1'));
+        $this->assertFalse($method->invoke(null, '8.8.8.8'));
+    }
+
     // --- Numeric literal parser (reflection, pure function) ---
 
     /** @return list<array{string, string|null}> */
@@ -116,6 +228,11 @@ final class HttpSsrfTest extends TestCase
             ['127.0.1', '127.0.0.1'],
             ['0x7f.0.0.1', '127.0.0.1'],
             ['0xa9fea9fe', '169.254.169.254'],
+            ['0x646464c8', '100.100.100.200'],
+            ['1684301000', '100.100.100.200'],
+            ['014431062310', '100.100.100.200'],
+            ['100.100.25800', '100.100.100.200'],
+            ['2852039166', '169.254.169.254'],
             ['0', '0.0.0.0'],
             ['8.8.8.8', '8.8.8.8'],
             ['0x08080808', '8.8.8.8'],
@@ -486,6 +603,70 @@ final class HttpSsrfTest extends TestCase
         $url = 'https://tinyurl.com/2cfu49ot';
         $this->requireRedirector($url, '127.0.0.1');
         $this->assertRedirectToLoopbackBlocked(static fn () => Http::stream('GET', $url));
+    }
+
+    // --- C1: redirect to an ENCODED metadata IP (local mock server) ---
+    //
+    // allowPrivateIp(true) is needed to reach the mock server at
+    // 127.0.0.1, which also proves the canonical BLOCKED_HOSTS check
+    // fires even when private IPs are opted in. On the base commit the
+    // redirect hop passes validation and curl actually attempts the
+    // metadata IP (proxy error, no 'SSRF blocked'), so these fail there.
+
+    public function testRedirectToEncodedAlicloudMetadataBlocked301(): void
+    {
+        Http::allowPrivateIp(true);
+        $this->startServer();
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/SSRF blocked/');
+        Http::get($this->baseUrl() . '/redir-301-meta-ali-hex');
+    }
+
+    public function testRedirectToEncodedAlicloudMetadataBlockedDecimal(): void
+    {
+        Http::allowPrivateIp(true);
+        $this->startServer();
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/SSRF blocked/');
+        Http::get($this->baseUrl() . '/redir-301-meta-ali-dec');
+    }
+
+    public function testRedirectToEncodedAlicloudMetadataBlockedOctal(): void
+    {
+        Http::allowPrivateIp(true);
+        $this->startServer();
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/SSRF blocked/');
+        Http::get($this->baseUrl() . '/redir-301-meta-ali-oct');
+    }
+
+    public function testRedirectToEncodedAwsMetadataBlocked301(): void
+    {
+        Http::allowPrivateIp(true);
+        $this->startServer();
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/SSRF blocked/');
+        Http::get($this->baseUrl() . '/redir-301-meta-aws-hex');
+    }
+
+    public function testRedirectChainToEncodedMetadataBlocked(): void
+    {
+        // Hop 1 (local): /redir-chain-meta -> /redir-301-meta-ali-hex.
+        // Hop 2: encoded Alicloud metadata IP — must be blocked there.
+        Http::allowPrivateIp(true);
+        $this->startServer();
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/SSRF blocked/');
+        Http::get($this->baseUrl() . '/redir-chain-meta');
+    }
+
+    public function testStreamRedirectToEncodedMetadataBlocked(): void
+    {
+        Http::allowPrivateIp(true);
+        $this->startServer();
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/SSRF blocked/');
+        Http::stream('GET', $this->baseUrl() . '/redir-301-meta-ali-hex');
     }
 
     // --- Mock server helpers (same pattern as AiStreamingTest) ---
