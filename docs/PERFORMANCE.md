@@ -81,7 +81,9 @@ require_once __DIR__ . '/../vendor/autoload.php';
 use Siro\Core\App;
 use Siro\Core\Route;
 
-$app = new App();
+$app = new App(__DIR__ . '/..');
+$app->boot(); // Binds the Route facade to the App's router, so the
+              // Route::get() below registers on the router run() dispatches.
 
 Route::get('/test', function() {
     return ['message' => 'Hello'];
