@@ -41,6 +41,18 @@ final class ClientRepository implements ClientRepositoryInterface
         return $entity;
     }
 
+    /**
+     * Validate a client for a grant (or for revocation via
+     * `AuthorizationServer::handleRevokeRequest()`).
+     *
+     * Confidential clients must present the correct secret. Public clients
+     * (`is_confidential = 0`, e.g. mobile/SPA apps) have no secret, so any
+     * secret — null, empty, or wrong — validates: RFC 7009 §2.1 tolerates
+     * revocation by a public client that knows only its `client_id`. That
+     * means anyone who knows a public `client_id` can revoke that client's
+     * tokens (targeted DoS, not takeover — only that client's own tokens
+     * are ever revoked, after signature/encryption verification).
+     */
     public function validateClient(
         string $clientIdentifier,
         ?string $clientSecret,
@@ -66,6 +78,10 @@ final class ClientRepository implements ClientRepositoryInterface
         }
 
         // Public client (mobile/SPA): no secret — PKCE is the proof.
+        // Per RFC 7009 §2.1 this also means anyone who knows the public
+        // client_id can revoke that client's tokens (validateClient returns
+        // true without a secret); only the client's own tokens are ever
+        // revoked. See the validateClient() docblock.
         return true;
     }
 

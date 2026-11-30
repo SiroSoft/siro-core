@@ -31,26 +31,15 @@ final class CsrfMiddleware implements MiddlewareInterface
         }
 
         if (!$hasSession) {
-            // Fallback when no session could be started. Note: no code in
-            // the framework ever sets the `csrf_token` cookie this branch
-            // reads, and `Session::start()` effectively never fails, so
-            // this branch is not a working stateless mode — see
-            // docs/SECURITY.md ("CSRF Protection"). When the session
-            // cannot be started, state-changing requests are rejected (419).
-            $cookieToken = isset($_COOKIE['csrf_token']) && is_string($_COOKIE['csrf_token']) ? $_COOKIE['csrf_token'] :
-                '';
-            $headerToken = (string) ($request->header('X-CSRF-TOKEN', '') ?: $request->header('X-XSRF-TOKEN', ''));
-            if ($cookieToken === '' || $headerToken === '') {
-                return Response::json([
-                    'success' => false,
-                    'message' => 'CSRF token missing.',
-                ], 419);
-            }
-            if (!hash_equals($cookieToken, $headerToken)) {
-                return Response::json([
-                    'success' => false,
-                    'message' => 'CSRF token mismatch.',
-                ], 419);
+            // Stateless double-submit-cookie fallback (audit #2 L5): the
+            // old branch was dead — no code ever set the `csrf_token`
+            // cookie it read. This fallback is now a working mode:
+            // handleStatelessFallback() issues the cookie when none exists
+            // (so the client can retry with it) and compares cookie vs
+            // header with hash_equals() afterwards.
+            $fallback = self::handleStatelessFallback($request);
+            if ($fallback !== null) {
+                return $fallback;
             }
             return $next($request);
         }
@@ -88,6 +77,56 @@ final class CsrfMiddleware implements MiddlewareInterface
     public static function generateToken(): string
     {
         return bin2hex(random_bytes(self::TOKEN_LENGTH));
+    }
+
+    /**
+     * Double-submit-cookie CSRF check for requests handled without a
+     * session (audit #2 L5).
+     *
+     * Returns null when the request passes and the caller should continue,
+     * or a 419 Response when it must be rejected. When no usable
+     * `csrf_token` cookie exists yet (missing or malformed), a fresh token
+     * is issued via Set-Cookie and the request is rejected, so the client
+     * can retry with the token echoed in the `X-CSRF-TOKEN` (or
+     * `X-XSRF-TOKEN`) header. The cookie is deliberately NOT HttpOnly —
+     * JavaScript must read it to echo it in the header; that is the
+     * double-submit mechanism. Its `Secure` flag follows the request
+     * scheme, like the session cookie.
+     */
+    public static function handleStatelessFallback(Request $request): ?Response
+    {
+        $cookieToken = $_COOKIE['csrf_token'] ?? null;
+        if (!is_string($cookieToken) || preg_match('/^[a-f0-9]{64}$/', $cookieToken) !== 1) {
+            if (!headers_sent()) {
+                setcookie('csrf_token', self::generateToken(), [
+                    'expires' => time() + 86400,
+                    'path' => '/',
+                    'secure' => Session::isSecureRequest(),
+                    'httponly' => false,
+                    'samesite' => 'Lax',
+                ]);
+            }
+            return Response::json([
+                'success' => false,
+                'message' => 'CSRF token missing.',
+            ], 419);
+        }
+
+        $headerToken = (string) ($request->header('X-CSRF-TOKEN', '') ?: $request->header('X-XSRF-TOKEN', ''));
+        if ($headerToken === '') {
+            return Response::json([
+                'success' => false,
+                'message' => 'CSRF token missing.',
+            ], 419);
+        }
+        if (!hash_equals($cookieToken, $headerToken)) {
+            return Response::json([
+                'success' => false,
+                'message' => 'CSRF token mismatch.',
+            ], 419);
+        }
+
+        return null;
     }
 
     public static function getToken(): string

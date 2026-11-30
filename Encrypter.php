@@ -69,6 +69,14 @@ final class Encrypter
         if ($key === '') {
             throw new RuntimeException('Encryption key not configured. Set APP_KEY in .env.');
         }
+        // Audit #2 L14-4: a 1-character key was accepted (only '' was
+        // rejected) — ~8 bits of entropy behind a KDF that adds none.
+        // Require at least 16 characters, matching the env-cache rule
+        // (Env::cache() only encrypts when strlen(APP_KEY) >= 16).
+        if (strlen($key) < 16) {
+            throw new RuntimeException('Encryption key too short (minimum 16 characters). ' .
+                'Set APP_KEY to at least 16 characters.');
+        }
         $raw = hash('sha256', $key, true);
         // Derive separate keys using HKDF-like expansion
         $encKey = hash_hmac('sha256', 'encryption', $raw, true);

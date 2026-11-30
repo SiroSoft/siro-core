@@ -53,6 +53,37 @@ final class Session
         self::$instance = $session;
     }
 
+    /**
+     * Whether the current request arrived over HTTPS.
+     *
+     * The session cookie is marked `Secure` only on HTTPS requests (audit
+     * #2 R1C N1): an unconditional `Secure` flag meant sessions never
+     * persisted over plain HTTP, including the framework's own
+     * `php siro serve` dev server. Checks `$_SERVER['HTTPS']`, port 443,
+     * and the first value of `X-Forwarded-Proto` (for TLS-terminating
+     * proxies). There is no prior HTTPS detection elsewhere in the
+     * codebase to reuse.
+     */
+    public static function isSecureRequest(): bool
+    {
+        $https = $_SERVER['HTTPS'] ?? null;
+        if (is_string($https) && in_array(strtolower($https), ['on', '1'], true)) {
+            return true;
+        }
+        $port = $_SERVER['SERVER_PORT'] ?? null;
+        if ($port === 443 || $port === '443') {
+            return true;
+        }
+        $forwardedProto = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null;
+        if (is_string($forwardedProto) && $forwardedProto !== '') {
+            $first = strtolower(trim(explode(',', $forwardedProto)[0]));
+            if ($first === 'https') {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public function start(?string $sessionId = null): void
     {
         if ($this->started) {
@@ -102,7 +133,7 @@ final class Session
             setcookie('siro_session', $this->sessionId, [
                 'expires' => time() + 86400,
                 'path' => '/',
-                'secure' => true,
+                'secure' => self::isSecureRequest(),
                 'httponly' => true,
                 'samesite' => 'Strict',
             ]);
@@ -178,7 +209,7 @@ final class Session
             setcookie('siro_session', '', [
                 'expires' => time() - 3600,
                 'path' => '/',
-                'secure' => true,
+                'secure' => self::isSecureRequest(),
                 'httponly' => true,
                 'samesite' => 'Strict',
             ]);
@@ -213,7 +244,7 @@ final class Session
             setcookie('siro_session', $this->sessionId, [
                 'expires' => time() + 86400,
                 'path' => '/',
-                'secure' => true,
+                'secure' => self::isSecureRequest(),
                 'httponly' => true,
                 'samesite' => 'Strict',
             ]);

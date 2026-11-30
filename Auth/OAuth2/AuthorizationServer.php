@@ -379,11 +379,15 @@ final class AuthorizationServer
     /**
      * Handle POST /oauth/revoke (RFC 7009).
      *
-     * The client must authenticate (Basic auth or body client_id + secret).
-     * Unknown or already-dead tokens still return 200 — the endpoint never
-     * leaks whether a token existed. Only tokens belonging to the
-     * authenticated client are revoked, and only after their signature (access
-     * token) or encryption (refresh token) has been verified.
+     * Confidential clients must authenticate (Basic auth or body
+     * client_id + secret). Public clients (mobile/SPA, `is_confidential = 0`)
+     * have no secret and authenticate by `client_id` alone — RFC 7009
+     * §2.1 tolerates this, so anyone who knows a public `client_id` can
+     * revoke that client's tokens (a targeted denial-of-service, not a
+     * takeover: only the named client's own tokens are ever revoked, and
+     * only after their signature (access token) or encryption (refresh
+     * token) has been verified). Unknown or already-dead tokens still
+     * return 200 — the endpoint never leaks whether a token existed.
      */
     public static function handleRevokeRequest(Request $request): Response
     {

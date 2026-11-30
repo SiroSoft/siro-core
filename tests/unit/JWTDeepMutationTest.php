@@ -293,13 +293,15 @@ final class JWTDeepMutationTest extends TestCase
         JWT::decode($token);
     }
 
-    public function testDecodeExpExactlyNowIsValid(): void
+    public function testDecodeExpExactlyNowIsExpired(): void
     {
-        // exp == now is NOT expired (check is $exp < $now, not <=)
+        // Post-v1.6.1 backlog (audit #2 L10): exp == now IS expired
+        // (check is $exp <= $now, not <).
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Token expired');
         $token = JWT::encode(['sub' => 1, 'ver' => 1, 'iat' => time() - 100, 'exp' => time(), 'type' => 'access',
             'jti' => 'exp-now']);
-        $claims = JWT::decode($token);
-        $this->assertSame(1, $claims['sub']);
+        JWT::decode($token);
     }
 
     public function testDecodeIatExactly60SecondsInFutureAccepted(): void
