@@ -338,8 +338,7 @@ php siro schedule:list                    # Show tasks, cron expression, next ru
 > Job timeouts: `Queue::push(..., timeout: N)` has a **minimum of 30 seconds** —
 > smaller values are raised to 30, so the worker's claim lock (which lasts for
 > the timeout) outlives a single attempt and the job is not immediately
-> re-picked by another worker. The timeout is a claim/deadline hint, not a
-> hard interrupt of a running job.
+> re-picked by another worker. The timeout is enforced: with the pcntl extension available the running job is interrupted by SIGALRM when it expires; without pcntl the deadline is checked after the job and an overrun is logged as a warning.
 
 ---
 

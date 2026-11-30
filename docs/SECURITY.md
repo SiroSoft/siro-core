@@ -32,7 +32,7 @@ JWT is the primary authentication mechanism. SiroPHP enforces strict token valid
 - **Algorithm pinning**: The server-configured `JWT_ALGORITHM` (HS256 or RS256) is always used for verification. The `alg` header in the token itself is never trusted. This prevents alg confusion attacks.
 - **Key rotation**: `JWT::rotateKey()` increments `JWT_KEY_VERSION`, switches `JWT_SECRET` to the new secret in-process (`$_ENV`/`$_SERVER`/`putenv`), and records the old secret as `JWT_PREVIOUS_SECRET` so tokens signed with it stay valid during the rotation window. The `.env` file is updated only when an `$envPath` is passed, and the previous secret is **not** persisted there — for grace across processes, set `JWT_PREVIOUS_SECRET` in the environment. The previous secret is only trusted if it passes the same strength rules as `JWT::secret()` (≥ 32 characters, no placeholder) — a short or placeholder previous secret is ignored. (`rotateKey()` validates the new secret with the same rule before mutating any state; a weak new secret throws and the version is not bumped.)
 - **JTI blacklist**: Each token carries a unique `jti` (JWT ID). Revoked tokens are stored in `jti_blacklist:*` cache entries and checked at decode time via `JWT::isJtiBlacklisted()`.
-- **Claim validation**: Requires `sub` (user ID), `ver` (token version), `iat`, `exp`, and `type`. Tokens with missing claims are rejected — including a token with no (or an invalid) `iat`. Two leniencies to know: a token whose `exp` is exactly `now` is still accepted (expiry rejects only `exp < now`), and `iss` is set on encode (`APP_URL`, or `siro-api`) but is never checked on decode.
+- **Claim validation**: Requires `sub` (user ID), `ver` (token version), `iat`, `exp`, and `type`. Tokens with missing claims are rejected — including a token with no (or an invalid) `iat`. A token whose `exp` is exactly `now` is expired (expiry rejects `exp <= now`). `iss` is set on encode (`APP_URL`, or `siro-api`) and is validated on decode only when an expected issuer is configured — per call via `JWT::decode($token, null, ['iss' => '…'])` or via the `JWT_ISSUER` env var; with neither configured, no issuer check runs.
 - **Secret strength**: `JWT::secret()` enforces a minimum 32-character secret and rejects placeholder values.
 
 ```php
@@ -186,30 +186,30 @@ over a cleartext connection.
 
 `Http` is curl-based, and curl honours the ambient proxy environment
 variables (`http_proxy`, `https_proxy`, `no_proxy` / `NO_PROXY`) unless a
-request disables the proxy. The framework sets **no** `CURLOPT_PROXY` /
-`CURLOPT_NOPROXY` of its own, so:
+request disables the proxy. **The framework disables the ambient proxy
+by default** — `Http` sends no `CURLOPT_PROXY` / `CURLOPT_NOPROXY` of
+its own and explicitly ignores the ambient proxy variables, so outbound
+requests go direct and the SSRF validation in `Http::validateUrl()`
+holds for the connection that is actually made.
 
-- If `http_proxy` / `https_proxy` is set in the process environment, **all**
-  outbound `Http` requests go through that proxy — including requests to
-  loopback/private hosts — and the proxy, not the framework, resolves the
-  hostname and receives the full absolute URL.
-- The SSRF validation in `Http::validateUrl()` assumes a direct connection:
-  it validates the hostname as the framework resolves it. Behind a proxy
-  that assumption does not hold.
-- To make outbound HTTP ignore the ambient proxy, unset the variables for
-  the process (`env -u http_proxy -u https_proxy …`) or set `no_proxy` to
-  cover the hosts that must stay direct (e.g. `no_proxy=localhost,127.0.0.1`).
+- To route outbound `Http` requests through a proxy, opt in explicitly
+  with `Http::proxy(...)` (see `docs/HTTP.md`). The proxy then resolves
+  the hostname and receives the full absolute URL; the SSRF validation
+  runs on the hostname as the framework resolves it, so it does not
+  describe what the proxy connects to.
+- When a proxy is in use, loopback/private hosts that must stay direct
+  should be covered by `no_proxy` (e.g.
+  `no_proxy=localhost,127.0.0.1`).
 
 The S3 transport (`Storage` with the S3 driver) does **not** use curl — it
 issues requests through PHP's `http` stream wrapper, which does not read
 proxy environment variables. Proxy handling for S3 is therefore "no proxy"
 unless the stream context is given one explicitly.
 
-> **Note:** proxy handling for `Http` is under review in the post-v1.6.1
-> fix round (http lane, R1A-N1 — no decision taken yet at the time of
-> writing). The behaviour above is the v1.6.1 behaviour; if the http lane
-> lands an explicit opt-in proxy or a default `CURLOPT_PROXY => ''`, this
-> section will be updated with the new rule.
+> **Behaviour change (post-v1.6.1 fix round, http lane R1A-N1).** In
+> v1.6.1 `Http` honoured the ambient proxy environment variables by
+> default. It no longer does — explicit `Http::proxy()` opt-in is
+> required.
 
 ---
 
