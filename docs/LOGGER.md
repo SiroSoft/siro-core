@@ -190,12 +190,16 @@ storage/logs/
 
 The logger automatically redacts sensitive data using regex patterns. The following are caught:
 
-- **Headers:** `authorization`, `cookie`, `x-api-key`, `x-csrf-token`, `session-id`
-- **Body fields:** `password`, `token`, `otp`, `secret`, `credit_card`, `card_number`, `cvv`, `pin`, `ssn`, `passport`
-- **Query params:** `token`, `key`, `secret`, `api_key`, `code`
+- **Headers:** `authorization`, `cookie`, `x-api-key`, `api-key`, `apikey`, `x-csrf-token`, `session-id`
+- **Body fields:** `password`, `passwd`, `token`, `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`, `credit_card`, `card_number`, `cvv`, `pin`, `ssn`, `passport`
+- **Query params:** `token`, `key`, `secret`, `api_key`, `apikey`, `code`
 - **Credit card numbers:** any 13-19 digit sequence → `[REDACTED-CARD]`
 - **JSON patterns:** all of the above matched inside JSON strings
-- **Key-value patterns:** `password=secret123`, `Authorization: Bearer xyz`, etc.
+- **Key-value patterns:** `password=secret123`, `Authorization: Bearer xyz`, `api_key=xyz`, etc.
+
+Field matching is token-based (split on `_`, `-` and camelCase boundaries), so a bare `key` field matches `api_key`, `apiKey` and `Api-Key` — but not lookalikes such as `monkey` or `keyboard`. Values under a sensitive key are redacted whatever their type (string, number, nested object).
+
+`debug()` and `security()` contexts are recursively redacted before being written, and `security()` event strings are sanitized too. Non-JSON request/response bodies (e.g. `application/x-www-form-urlencoded`) are redacted per `key=value` pair the same way.
 
 ```php
 Logger::error("Connecting with password=supersecret and token=abc123def456");
@@ -271,6 +275,7 @@ Each trace JSON includes:
 - `outbound_http` only captures requests made through `Siro\Core\Http`. Native cURL/Guzzle calls are not captured.
 - `queue_jobs` includes `_source_trace_id` for correlating async work back to the originating request.
 - Sensitive headers and body fields are automatically redacted.
+- Redaction covers `request_headers`, `request_body`, `response_body` and `query_params` only. Other trace fields (e.g. a `path` or `url` that itself embeds a query string) are written as-is — do not put credentials there. Object values inside `debug()`/`security()` contexts are not introspected; pass secrets as arrays or scalars under sensitive keys.
 
 ### CLI: Trace Listing & Replay
 
