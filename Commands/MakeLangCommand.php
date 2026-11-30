@@ -37,12 +37,39 @@ final class MakeLangCommand implements \Siro\Core\Commands\CommandInterface
             return 1;
         }
 
-        $langDir = $this->basePath . DIRECTORY_SEPARATOR . 'storage'
-            . DIRECTORY_SEPARATOR . 'lang'
-            . DIRECTORY_SEPARATOR . $locale;
+        // H7: both args are interpolated into a filesystem path, so they must be
+        // single safe segments. Anything else ('.', '/', '\', NUL, spaces, ...)
+        // would let the generated file escape storage/lang/.
+        if (!$this->isSafeLangSegment($locale)) {
+            $this->write('Invalid locale: use only letters, digits, "-" and "_".');
+            $this->write('  Example: php siro make:lang pt-BR messages');
+            return 1;
+        }
+
+        if (!$this->isSafeLangSegment($name)) {
+            $this->write('Invalid filename: use only letters, digits, "-" and "_".');
+            $this->write('  Example: php siro make:lang en validation');
+            return 1;
+        }
+
+        $langRoot = $this->basePath . DIRECTORY_SEPARATOR . 'storage'
+            . DIRECTORY_SEPARATOR . 'lang';
+        $langDir = $langRoot . DIRECTORY_SEPARATOR . $locale;
 
         if (!is_dir($langDir)) {
             mkdir($langDir, 0775, true);
+        }
+
+        // Defence in depth: the resolved target directory must stay under
+        // storage/lang/ (covers symlinked base paths / odd filesystems).
+        $realLangRoot = realpath($langRoot);
+        $realLangDir = realpath($langDir);
+        if (
+            $realLangRoot === false || $realLangDir === false ||
+            ($realLangDir !== $realLangRoot && !str_starts_with($realLangDir, $realLangRoot . DIRECTORY_SEPARATOR))
+        ) {
+            $this->write('Refusing to write outside storage/lang/.');
+            return 1;
         }
 
         $path = $langDir . DIRECTORY_SEPARATOR . $name . '.php';
@@ -60,6 +87,16 @@ final class MakeLangCommand implements \Siro\Core\Commands\CommandInterface
         file_put_contents($path, $examples);
         $this->write("Generated: storage/lang/{$locale}/{$name}.php");
         return 0;
+    }
+
+    /**
+     * A locale / file name must be one safe path segment: ASCII letters,
+     * digits, '-' and '_'. This rejects '.', '/', '\', NUL and every other
+     * character that could move the generated path out of storage/lang/.
+     */
+    private function isSafeLangSegment(string $value): bool
+    {
+        return preg_match('/^[A-Za-z0-9_-]+$/', $value) === 1;
     }
 
     private function validationTemplate(string $locale): string
