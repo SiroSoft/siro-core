@@ -149,7 +149,14 @@ requests are rejected with HTTP 419. Stateless (Bearer/API-key) APIs do not
 need CSRF protection — the cookie-based session is what CSRF targets — so do
 not rely on this middleware for them.
 
-Both strategies return HTTP 419 on mismatch.
+Only the session-token strategy exists, and a missing or mismatched
+session token returns HTTP 419. There is no second strategy: the
+unreachable fallback branch in `CsrfMiddleware` (run only when the
+session cannot be started) compares a `csrf_token` cookie the
+framework never sets, so it cannot succeed in practice — and if it
+ever did run, it would accept any request whose cookie and header the
+caller set to the same value, since it only checks that the two match.
+Do not rely on it; treat it as dead code.
 
 ---
 

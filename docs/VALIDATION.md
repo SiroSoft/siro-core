@@ -63,17 +63,27 @@ public function store(Request $request): Response
 
 ## Available Rules
 
+> **What this table promises is what the code enforces — read the
+> "Actually enforced" notes.** Several rule names are accepted in a
+> rule string but have no check behind them (they pass silently), and
+> a few implemented rules are narrower than their names suggest. This
+> is the current behaviour; implementing the missing rules is tracked
+> work, not something this table may promise in advance. Unknown rule
+> names are silently ignored — a typo in a rule string never errors.
+
 | Rule        | Description                                                 |
 |-------------|-------------------------------------------------------------|
-| `required`  | Field must be present and non-empty                         |
+| `required`  | Field must be present and not `null` / empty string (after trimming). **Empty arrays, `false`, and `0` pass** — only `null` and `''` fail. |
 | `nullable`  | Allow null/empty values (skips other rules when null)       |
-| `email`     | Must be a valid email address                               |
+| `email`     | Must be a valid email address (`filter_var`, `FILTER_VALIDATE_EMAIL`) |
 | `numeric`   | Must be numeric (`is_numeric`)                              |
-| `integer`   | Must be an integer                                          |
-| `date`      | Must be a valid date (timestamp or strtotime-parsable)      |
+| `integer`   | Must pass `filter_var(..., FILTER_VALIDATE_INT)`. Accepts integers and integer-like strings, **and booleans (`true` passes as `1`)**; rejects non-numeric strings. |
+| `date`      | Must be `strtotime`-parsable (or a positive timestamp). **Impossible calendar dates pass** — `2026-02-30` is normalised to 2026-03-02 and accepted. Unparsable strings fail. |
 | `url`       | Must be a valid URL                                         |
-| `file`      | Must be a valid uploaded file                               |
-| `image`     | Must be an image (used with `file`)                         |
+| `file`      | Must be a valid uploaded file (`UploadedFile` + `isValid()`) |
+| `image`     | **Not implemented — silently ignored.** There is no MIME or extension check; any value passes. Do not rely on it to reject non-images. |
+| `array`     | **Not implemented as a type check — silently ignored for non-array values.** A string or integer passes. Its only effect is as an opt-in: a non-empty array value is otherwise rejected for scalar rules, and listing `array` allows it through. |
+| `boolean`   | **Not implemented — silently ignored.** Any value passes (`'yes'`, `1`, `'no'`, …). |
 | `min:N`     | Minimum length/ value/ file size in KB                       |
 | `max:N`     | Maximum length/ value/ file size in KB                       |
 | `confirmed` | Field must match `{field}_confirmation`                     |
@@ -81,7 +91,23 @@ public function store(Request $request): Response
 | `regex:/pattern/` | Must match the given regular expression             |
 | `unique:table,column` | Value must not exist in the database table      |
 | `exists:table,column` | Value must exist in the database table           |
-| `required_if:field,value` | Required when another field equals a value    |
+| `required_if:field,value` | Required when another field equals a value — **compared strictly (`===`) against the string in the rule**, so `required_if:flag,1` fires only when the other field is the string `'1'`, not the integer `1` or boolean `true`. |
+
+### Known limitations (current behaviour, not bugs to work around silently)
+
+- `image`, `array`, and `boolean` have **no validation strategy** in
+  `Validator.php` — they are accepted in a rule string and do nothing.
+  Use `file` for uploaded-file checks, and a custom rule
+  (`Validator::extend()`) or an explicit type check for image / array /
+  boolean requirements until these rules are implemented.
+- An **unknown rule name is silently ignored** (`'frobnicate'` passes
+  any value). There is no "unknown rule" error — double-check rule
+  names, because a typo means no validation at all for that rule.
+- `required` does not reject empty arrays or `false`; `date` does not
+  reject impossible calendar dates; `integer` accepts booleans.
+  If your endpoint needs those rejections, add an explicit check
+  (custom rule or controller-level guard) rather than relying on the
+  rule name.
 
 ### Rule Examples
 
@@ -114,7 +140,9 @@ $rules = [
     'coupon_code' => 'required_if:has_coupon,yes',
 
     // File uploads
-    'avatar' => 'required|file|image|max:2048', // 2 MB max
+    // NOTE: `image` is not implemented (see "Available Rules") — the
+    // `file` rule below is the only check that runs here.
+    'avatar' => 'required|file|image|max:2048', // 2 MB max — `image` is a no-op today
     'document' => 'nullable|file|max:10240',    // 10 MB max
 ];
 ```
@@ -130,7 +158,10 @@ $rules = [
 ```
 
 - `min` / `max` on files refer to **kilobytes**
-- `image` checks the MIME type starts with `image/`
+- `file` checks the value is a valid `UploadedFile`
+- `image` is **not implemented** — there is no MIME-type check behind
+  it, so it must not be relied on to reject non-images (see "Available
+  Rules" / "Known limitations")
 - Files are automatically merged with body data in `$request->validate()`
 
 ---
