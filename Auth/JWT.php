@@ -172,8 +172,14 @@ final class JWT
         return $tokenAudience === $audience;
     }
 
-    /** @return array<string, mixed> */
-    public static function decode(string $token): array
+    /**
+     * @param string|null $expectedType When given, the token's `type` claim
+     * must match it (e.g. JWT::TYPE_ACCESS); a refresh token presented
+     * where an access token is required is rejected here, in one place,
+     * instead of relying on every caller to re-check the claim.
+     * @return array<string, mixed>
+     */
+    public static function decode(string $token, ?string $expectedType = null): array
     {
         $parts = explode('.', $token);
         if (count($parts) !== 3) {
@@ -208,6 +214,9 @@ final class JWT
         $tokenType = is_string($payload['type'] ?? null) ? $payload['type'] : '';
         if (!in_array($tokenType, [self::TYPE_ACCESS, self::TYPE_REFRESH], true)) {
             throw new RuntimeException('Invalid token type.');
+        }
+        if ($expectedType !== null && $tokenType !== $expectedType) {
+            throw new RuntimeException('Invalid token type: expected ' . $expectedType . ' token.');
         }
 
         $data = $headerB64 . '.' . $payloadB64;
