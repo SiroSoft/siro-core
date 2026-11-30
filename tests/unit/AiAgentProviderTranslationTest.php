@@ -27,8 +27,14 @@ use Throwable;
  *
  * - Anthropic: assistant `tool_use` blocks + user `tool_result` blocks;
  *   never a `role: "tool"` message.
- * - Gemini: `functionCall` in a `model` message + `functionResponse` in a
- *   `function` message; the result is never plain user text.
+ * - Gemini: `functionCall` in a `model` message + `functionResponse`
+ *   parts in a single `user`-role content (Content.role is only
+ *   "user"/"model"; the legacy `role: "function"` must never be sent, and
+ *   parallel calls return ALL `functionResponse` parts in ONE content in
+ *   matching order). The result is never plain user text.
+ * - Anthropic: assistant `tool_use` blocks + user `tool_result` blocks;
+ *   never a `role: "tool"` message, and all `tool_result` blocks of one
+ *   round merge into ONE `user` message so roles strictly alternate.
  * - OpenAI: the OpenAI wire shape from the #114 fix is unchanged.
  *
  * These tests FAIL on the base commit (role:"tool" sent to Anthropic,
@@ -209,6 +215,46 @@ final class AiAgentProviderTranslationTest extends TestCase
         };
     }
 
+    /** Second read-only test tool, for multi-tool rounds. */
+    private function readDateTool(): Tool
+    {
+        return new class implements Tool {
+            public function name(): string
+            {
+                return 'read_date';
+            }
+
+            public function description(): string
+            {
+                return 'Returns the current date (read-only).';
+            }
+
+            /** @return array<string, mixed> */
+            public function schema(): array
+            {
+                return [
+                    'type' => 'function',
+                    'function' => [
+                        'name' => $this->name(),
+                        'description' => $this->description(),
+                        'parameters' => ['type' => 'object', 'properties' => []],
+                    ],
+                ];
+            }
+
+            /** @param array<string, mixed> $arguments */
+            public function handle(array $arguments): mixed
+            {
+                return '2026-11-30';
+            }
+
+            public function isMutating(): bool
+            {
+                return false;
+            }
+        };
+    }
+
     private function registryWith(Tool ...$tools): ToolRegistry
     {
         $registry = new ToolRegistry();
@@ -335,6 +381,62 @@ final class AiAgentProviderTranslationTest extends TestCase
         $this->assertStringContainsString('"input":{}', $wire);
     }
 
+    /**
+     * H2/N2: two tool calls in one round must NOT produce two consecutive
+     * `user` messages — Anthropic requires strict user/assistant
+     * alternation (400 otherwise). All `tool_result` blocks of the round
+     * merge into ONE `user` message, in call order.
+     */
+    public function testAnthropicTwoToolCallsMergeIntoOneUserMessage(): void
+    {
+        $calls = [];
+        $provider = new AnthropicProvider(
+            'https://api.anthropic.com',
+            self::FAKE_KEY,
+            'claude-sonnet-4-5',
+            30,
+            $this->fakeTransport($calls, [
+                [
+                    'model' => 'claude-sonnet-4-5',
+                    'content' => [
+                        ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'read_time', 'input' => ['zone' => 'UTC']],
+                        ['type' => 'tool_use', 'id' => 'toolu_2', 'name' => 'read_date', 'input' => []],
+                    ],
+                    'stop_reason' => 'tool_use',
+                    'usage' => ['input_tokens' => 12, 'output_tokens' => 4],
+                ],
+                [
+                    'model' => 'claude-sonnet-4-5',
+                    'content' => [['type' => 'text', 'text' => 'It is 12:00 on 2026-11-30.']],
+                    'stop_reason' => 'end_turn',
+                    'usage' => ['input_tokens' => 20, 'output_tokens' => 6],
+                ],
+            ])
+        );
+        $agent = new Agent($provider, $this->registryWith($this->readTool(), $this->readDateTool()));
+
+        $result = $agent->run([['role' => 'user', 'content' => 'What time and date is it?']]);
+
+        $this->assertSame('It is 12:00 on 2026-11-30.', $result['content']);
+        $this->assertSame(2, $result['rounds']);
+        $this->assertCount(2, $calls);
+
+        /** @var list<array<string, mixed>> $messages */
+        $messages = $calls[1]['payload']['messages'];
+        // Strict alternation: exactly [user, assistant, user].
+        $this->assertSame(['user', 'assistant', 'user'], array_column($messages, 'role'));
+        // The single merged user message carries both tool_result blocks, in order.
+        $merged = $messages[2];
+        $this->assertIsArray($merged['content']);
+        $this->assertCount(2, $merged['content']);
+        $this->assertSame('tool_result', $merged['content'][0]['type']);
+        $this->assertSame('toolu_1', $merged['content'][0]['tool_use_id']);
+        $this->assertSame('12:00', $merged['content'][0]['content']);
+        $this->assertSame('tool_result', $merged['content'][1]['type']);
+        $this->assertSame('toolu_2', $merged['content'][1]['tool_use_id']);
+        $this->assertSame('2026-11-30', $merged['content'][1]['content']);
+    }
+
     // --- Gemini ---------------------------------------------------------
 
     public function testGeminiRoundTwoUsesFunctionCallAndFunctionResponse(): void
@@ -392,9 +494,11 @@ final class AiAgentProviderTranslationTest extends TestCase
         $this->assertNotNull($functionCall, 'Round-2 model message must carry the functionCall part.');
         $this->assertSame('read_time', $functionCall['name']);
         $this->assertSame(['zone' => 'UTC'], $functionCall['args']);
-        // Tool result: a function-role message carrying a functionResponse part.
+        // Tool result: a user-role message carrying a functionResponse part
+        // (Content.role is only "user"/"model"; the legacy "function" role
+        // must never be sent).
         $function = $contents[2];
-        $this->assertSame('function', $function['role']);
+        $this->assertSame('user', $function['role']);
         $functionResponse = null;
         foreach ($function['parts'] as $part) {
             if (isset($part['functionResponse'])) {
@@ -455,6 +559,67 @@ final class AiAgentProviderTranslationTest extends TestCase
         // `args` is an object on the wire, never a JSON array.
         $wire = (string) json_encode($calls[1]['payload']);
         $this->assertStringContainsString('"args":{}', $wire);
+    }
+
+    /**
+     * H2/N3: two tool calls in one round must return ALL `functionResponse`
+     * parts in ONE `user`-role content, in matching order — never one
+     * `role: "function"` content per call (legacy role + broken
+     * user/model alternation).
+     */
+    public function testGeminiTwoToolCallsMergeIntoOneUserContent(): void
+    {
+        $calls = [];
+        $provider = new GeminiProvider(
+            'https://generativelanguage.googleapis.com',
+            self::FAKE_KEY,
+            'gemini-2.5-flash',
+            30,
+            $this->fakeTransport($calls, [
+                [
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [
+                                ['functionCall' => ['name' => 'read_time', 'args' => ['zone' => 'UTC']]],
+                                ['functionCall' => ['name' => 'read_date', 'args' => []]],
+                            ],
+                            'role' => 'model',
+                        ],
+                        'finishReason' => 'STOP',
+                    ]],
+                    'usageMetadata' => ['promptTokenCount' => 8, 'candidatesTokenCount' => 4, 'totalTokenCount' => 12],
+                ],
+                [
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [['text' => 'It is 12:00 on 2026-11-30.']],
+                            'role' => 'model',
+                        ],
+                        'finishReason' => 'STOP',
+                    ]],
+                    'usageMetadata' => ['promptTokenCount' => 14, 'candidatesTokenCount' => 5, 'totalTokenCount' => 19],
+                ],
+            ])
+        );
+        $agent = new Agent($provider, $this->registryWith($this->readTool(), $this->readDateTool()));
+
+        $result = $agent->run([['role' => 'user', 'content' => 'What time and date is it?']]);
+
+        $this->assertSame('It is 12:00 on 2026-11-30.', $result['content']);
+        $this->assertSame(2, $result['rounds']);
+        $this->assertCount(2, $calls);
+
+        /** @var list<array<string, mixed>> $contents */
+        $contents = $calls[1]['payload']['contents'];
+        // Strict user/model alternation: exactly [user, model, user].
+        $this->assertSame(['user', 'model', 'user'], array_column($contents, 'role'));
+        // The single merged user content carries both functionResponse parts, in order.
+        $merged = $contents[2];
+        $this->assertCount(2, $merged['parts']);
+        $this->assertSame('read_time', $merged['parts'][0]['functionResponse']['name']);
+        $this->assertSame('12:00', $merged['parts'][0]['functionResponse']['response']['content']);
+        $this->assertSame('read_date', $merged['parts'][1]['functionResponse']['name']);
+        $this->assertSame('2026-11-30', $merged['parts'][1]['functionResponse']['response']['content']);
     }
 
     // --- OpenAI (must stay exactly as-is) -------------------------------
