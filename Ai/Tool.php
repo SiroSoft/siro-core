@@ -8,10 +8,20 @@ namespace Siro\Core\Ai;
  * A callable capability an agent can invoke (G9 A3).
  *
  * Tools are described to the provider in the OpenAI function-tool shape
- * and executed locally by the agent loop. A tool that writes files,
- * patches code, or runs destructive commands must report
- * {@see isMutating()} as true: the agent then requires explicit approval
- * before running it (deny-by-default).
+ * and executed locally by the agent loop.
+ *
+ * Mutability is NOT declared by the tool: a tool never decides for
+ * itself whether it needs approval. The application declares it at
+ * registration time — {@see ToolRegistry::register()} with
+ * `mutating: true` — and the agent consults only that recorded flag.
+ * A tool that writes files, patches code, or runs destructive commands
+ * must be registered as mutating: the agent then requires explicit
+ * approval before running it (deny-by-default).
+ *
+ * Trust boundary: a tool registered as read-only is trusted as
+ * read-only — the framework cannot inspect what handle() does. Only
+ * register a tool as read-only when its implementation has been
+ * reviewed; register third-party or unreviewed tools as mutating.
  *
  * @package Siro\Core\Ai
  */
@@ -33,10 +43,4 @@ interface Tool
      * @param array<string, mixed> $arguments
      */
     public function handle(array $arguments): mixed;
-
-    /**
-     * True when the tool writes files, patches code, or runs destructive
-     * commands. Read-only tools return false.
-     */
-    public function isMutating(): bool;
 }
