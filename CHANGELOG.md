@@ -19,6 +19,64 @@
   is trusted as read-only — only register reviewed tools as read-only;
   register third-party or unreviewed tools as mutating.
 
+### Changed
+- AI budget: `BudgetTracker::settle()` now floors a successful call's
+  actual usage at its reservation — a call whose provider reports zero
+  or missing usage (Gemini embeddings always report zero; some
+  OpenAI-compatible vendors omit `usage`) is now charged at least its
+  estimate instead of being refunded to zero. **If you tuned
+  `daily_token_budget` against the old behaviour, re-check it:** calls
+  that used to be free now consume budget. Usage above the estimate is
+  still charged in full; failed calls keep their reservation (they
+  never reach `settle()`).
+- JWT: `JWT::decode()` now rejects tokens with a missing or invalid
+  `iat` claim (previously accepted). **Tokens not issued by this
+  framework (or issued before this change without `iat`) will now be
+  rejected** — re-issue them with `iat` set. The two remaining
+  leniencies are unchanged and documented: `exp` exactly equal to `now`
+  is still accepted, and `iss` is never checked on decode.
+- Query builder: `ModelQueryBuilder::has()` now validates its operator
+  against an allow-list (`=`, `!=`, `<>`, `>`, `>=`, `<`, `<=`, `LIKE`,
+  `NOT LIKE`) and throws `RuntimeException('Unsupported SQL operator:
+  ...')` for anything else. Previously every other operator was
+  silently coerced to `>=`, so `has('pets', '<', 2)` compiled to
+  `COUNT >= 2` and returned the wrong rows.
+- JWT rotation: a weak previous secret (`JWT_PREVIOUS_SECRET` shorter
+  than 32 characters, or a placeholder) is now ignored instead of
+  trusted — tokens signed with it are rejected. Set a strong previous
+  secret when rotating, or re-issue tokens after rotation.
+- Session: `Session::regenerate()` now deletes the old session id on
+  the Redis driver too (previously the old id stayed valid after
+  rotation). The file driver already deleted it.
+- AI tool loop (H2 wire-shape fix): multi-tool rounds now merge all
+  tool results into a single message per round — Anthropic gets one
+  `user` message with all `tool_result` blocks (a 2-tool round used to
+  be `[user, assistant, user, user]`, which the API rejected with 400),
+  and Gemini gets one `role:"user"` content with all `functionResponse`
+  parts in order; the legacy `role:"function"` is never sent. Single-tool
+  rounds use the same path. OpenAI behaviour is unchanged.
+- Scheduler: `withoutOverlapping()` mutex keys are now stable across
+  processes — derived from `->name('...')` when set, else the closure's
+  source location (file + lines + bound variables), else the command
+  string / callable identity. Closure keys were previously derived
+  from `spl_object_id()`, which depends on allocation order, so the
+  overlap lock could never match across `schedule:run` invocations.
+  String (command) tasks keep their exact legacy key. Acquisition is
+  now atomic (single `Cache::remember()` with a per-process token);
+  the mutex is still not released when the task finishes (1440-minute
+  TTL, unchanged).
+- CLI: `make:auth` now generates 4 migrations on a fresh app
+  (`create_users_table`, `create_refresh_tokens_table`,
+  `add_auth_fields_to_users_table`, `create_jobs_table` with `jobs` +
+  `failed_jobs`), merges the auth routes into `routes/api.php` instead
+  of overwriting it, and skips migrations that already exist on
+  re-run. Run `php siro migrate` after `make:auth`.
+- CLI: `make:crud --force` route regeneration is now bounded to the
+  resource's own generated block. Previously, re-generating the last
+  block in `routes/api.php` consumed everything to end-of-file,
+  including the `/api` group's closing `});`, leaving the file
+  unparseable (`php -l`: unclosed `{`).
+
 ## v1.6.0 (2026-11-29)
 
 ### Added

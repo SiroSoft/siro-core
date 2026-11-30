@@ -26,7 +26,14 @@ The MCP server is designed as a local or staging control plane:
 - destructive CLI commands also require `force=true`;
 - paths are restricted to the project root;
 - CLI commands are allowlisted and shell escape commands are blocked;
-- tool results receive a `runId` and are written to a redacted JSONL audit log.
+- tool results receive a `runId` and are written to a redacted JSONL audit log
+  — this is behaviour of the separate `sirosoft/mcp-server` package, not
+  of siro-core: nothing in this repository implements a `runId` or a
+  JSONL audit log for MCP tool results (no such reference exists in
+  `Ai/Mcp/McpClient.php` or `Ai/Agent.php`; the agent's own tool events
+  are redacted `[SECURITY]` log lines via `Logger::security()` — see
+  CHANGELOG v1.6.0). Verify the claim against the mcp-server package's
+  own docs, not this repo.
 
 Configure approval in the MCP process environment, never in source control or
 an AI prompt:
