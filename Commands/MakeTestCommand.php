@@ -42,6 +42,12 @@ final class MakeTestCommand implements \Siro\Core\Commands\CommandInterface
         $name = trim($name, '_');
         $className = preg_replace('/Test$/', '', $name) ?? $name;
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP
+        // (the final class is $className . 'Test').
+        if (!$this->requireValidClassName($className . 'Test', 'Test', 'php siro make:test UserTest')) {
+            return 1;
+        }
+
         $isUnit = in_array('--unit', $args, true);
         $dirName = $isUnit ? 'Unit' : 'Feature';
         $suffix = 'Test';

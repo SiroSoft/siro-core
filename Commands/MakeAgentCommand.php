@@ -55,6 +55,11 @@ final class MakeAgentCommand implements \Siro\Core\Commands\CommandInterface
             $className .= 'Agent';
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($className, 'Agent', 'php siro make:agent SupportAgent')) {
+            return 1;
+        }
+
         $dir = $this->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Ai' . DIRECTORY_SEPARATOR .
             'Agents';
         if (!is_dir($dir)) {

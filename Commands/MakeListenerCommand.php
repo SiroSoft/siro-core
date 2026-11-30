@@ -27,6 +27,11 @@ final class MakeListenerCommand implements \Siro\Core\Commands\CommandInterface
             $class .= $suffix;
         }
 
+        // Audit #3 R1C-C7: reject names that would emit unparseable PHP.
+        if (!$this->requireValidClassName($class, 'Listener', 'php siro make:listener SendWelcomeEmail')) {
+            return 1;
+        }
+
         $path = $this
             ->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Listeners' . DIRECTORY_SEPARATOR .
             $class . '.php';
