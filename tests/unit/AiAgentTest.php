@@ -417,6 +417,46 @@ final class AiAgentTest extends TestCase
         $this->assertCount(1, $this->eventsOf('ai.tool.executed'));
     }
 
+    public function testFollowUpRequestUsesOpenAiWireShapeForToolCalls(): void
+    {
+        // Regression: the real OpenAI-compatible provider normalizes
+        // tool_calls to {id, name, arguments: array}. The agent used to
+        // echo that shape verbatim into the follow-up request, and strict
+        // vendors reject it (HTTP 400 "invalid tool_call type") — they
+        // require {id, type: "function", function: {name, arguments: "<json>"}}.
+        $tool = $this->readTool();
+        $provider = $this->fakeProvider([
+            [
+                'content' => '',
+                'finish_reason' => 'tool_calls',
+                'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 2, 'total_tokens' => 12],
+                'tool_calls' => [
+                    ['id' => 'call_9', 'name' => 'read_time', 'arguments' => []],
+                ],
+            ],
+            $this->textResponse('It is 12:00.'),
+        ]);
+        $agent = new Agent($provider, $this->registryWith($tool));
+
+        $result = $agent->run([['role' => 'user', 'content' => 'What time is it?']]);
+
+        $this->assertSame('It is 12:00.', $result['content']);
+        $this->assertSame(2, count($provider->calls));
+        $round2 = $provider->calls[1]['messages'];
+        $assistant = $round2[1];
+        $this->assertSame('assistant', $assistant['role']);
+        $wire = $assistant['tool_calls'][0];
+        $this->assertSame('call_9', $wire['id']);
+        $this->assertSame('function', $wire['type']);
+        $this->assertSame('read_time', $wire['function']['name']);
+        $this->assertIsString($wire['function']['arguments']);
+        $this->assertSame('[]', $wire['function']['arguments']);
+        // Tool-result message still carries the call id.
+        $toolMessage = $round2[2];
+        $this->assertSame('tool', $toolMessage['role']);
+        $this->assertSame('call_9', $toolMessage['tool_call_id']);
+    }
+
     public function testMutatingToolBlockedWithoutApprover(): void
     {
         $tool = $this->writeTool();

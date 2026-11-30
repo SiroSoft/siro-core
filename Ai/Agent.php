@@ -147,7 +147,13 @@ class Agent
             $toolCalls = $this->parseToolCalls($data);
             $assistantMessage = ['role' => 'assistant', 'content' => $content];
             if ($toolCalls !== []) {
-                $assistantMessage['tool_calls'] = $data['tool_calls'];
+                // Re-encode to the OpenAI wire shape for the next request.
+                // The provider returns tool_calls normalized ({id, name,
+                // arguments: array}); strict OpenAI-compatible vendors
+                // reject that shape on the follow-up call ("invalid
+                // tool_call type") — they require {id, type: "function",
+                // function: {name, arguments: "<json string>"}}.
+                $assistantMessage['tool_calls'] = self::toWireToolCalls($toolCalls);
             }
             $working[] = $assistantMessage;
 
@@ -167,6 +173,30 @@ class Agent
             'rounds' => $rounds,
             'blocked' => $blocked,
         ];
+    }
+
+    /**
+     * Encode parsed tool calls back to the OpenAI wire shape, for
+     * inclusion in the assistant message of the follow-up request.
+     *
+     * @param list<array{id: string|null, name: string, arguments: array<string, mixed>}> $toolCalls
+     * @return list<array{id: string, type: string, function: array{name: string, arguments: string}}>
+     */
+    private static function toWireToolCalls(array $toolCalls): array
+    {
+        $wire = [];
+        foreach ($toolCalls as $call) {
+            $encoded = json_encode($call['arguments']);
+            $wire[] = [
+                'id' => $call['id'] ?? '',
+                'type' => 'function',
+                'function' => [
+                    'name' => $call['name'],
+                    'arguments' => $encoded === false ? '{}' : $encoded,
+                ],
+            ];
+        }
+        return $wire;
     }
 
     /** @return list<array<string, mixed>> */
