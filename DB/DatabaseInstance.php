@@ -233,13 +233,20 @@ final class DatabaseInstance implements DatabaseInterface
             /** @var array<int, array<string, mixed>> $cached */
             $cached = Cache::remember($cacheKey, $ttl, function () use ($sql, $params, $connection): array {
                 $stmt = $this->prepareAndExecute($sql, $params, $connection);
-                return $stmt->fetchAll();
+                $rows = $stmt->fetchAll();
+                $stmt->closeCursor();
+                return $rows;
             });
             return $cached;
         }
         $stmt = $this->prepareAndExecute($sql, $params, $connection);
         /** @var array<int, array<string, mixed>> $result */
         $result = $stmt->fetchAll();
+        // Release the cursor: on SQLite a statement that has not stepped
+        // past its last row keeps a SHARED read lock on the database file
+        // for the lifetime of the (cached) statement, blocking every other
+        // connection's write with "database is locked".
+        $stmt->closeCursor();
         return $result;
     }
 
@@ -255,6 +262,7 @@ final class DatabaseInstance implements DatabaseInterface
             $fetcher = function () use ($sql, $params, $connection): ?array {
                 $stmt = $this->prepareAndExecute($sql, $params, $connection);
                 $row = $stmt->fetch();
+                $stmt->closeCursor();
                 return is_array($row) ? $row : null;
             };
             /** @var array<string, mixed>|null $cached */
@@ -264,6 +272,11 @@ final class DatabaseInstance implements DatabaseInterface
         $stmt = $this->prepareAndExecute($sql, $params, $connection);
         /** @var array<string, mixed>|false $row */
         $row = $stmt->fetch();
+        // A single fetch() does NOT step the statement past its last row,
+        // so without closeCursor() the (cached) statement keeps its SQLite
+        // SHARED read lock and every other connection's write fails with
+        // "database is locked" until the statement is re-executed or purged.
+        $stmt->closeCursor();
         return $row !== false ? $row : null;
     }
 
@@ -271,7 +284,9 @@ final class DatabaseInstance implements DatabaseInterface
     public function execute(string $sql, array $params = [], ?string $connection = null): int
     {
         $stmt = $this->prepareAndExecute($sql, $params, $connection);
-        return $stmt->rowCount();
+        $count = $stmt->rowCount();
+        $stmt->closeCursor();
+        return $count;
     }
 
     public function exec(string $sql, ?string $connection = null): int
@@ -371,7 +386,9 @@ final class DatabaseInstance implements DatabaseInterface
         /** @var array<int, array<string, mixed>> $cached */
         $cached = Cache::remember($cacheKey, $ttl, function () use ($sql, $params, $connection): array {
             $stmt = $this->prepareAndExecute($sql, $params, $connection);
-            return $stmt->fetchAll();
+            $rows = $stmt->fetchAll();
+            $stmt->closeCursor();
+            return $rows;
         });
         return $cached;
     }

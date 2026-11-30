@@ -291,6 +291,11 @@ php siro schedule:list                    # Show tasks, cron expression, next ru
 > Notes: `queue:work --sleep` defaults to 3s when idle (same as Laravel).
 > `--tries=N` overrides the per-job max attempts at work-time for both the
 > db and redis drivers (it does not rewrite the stored value).
+> Job timeouts: `Queue::push(..., timeout: N)` has a **minimum of 30 seconds** —
+> smaller values are raised to 30, so the worker's claim lock (which lasts for
+> the timeout) outlives a single attempt and the job is not immediately
+> re-picked by another worker. The timeout is a claim/deadline hint, not a
+> hard interrupt of a running job.
 
 ---
 
