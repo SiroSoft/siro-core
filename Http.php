@@ -125,13 +125,22 @@ final class Http
             return $url;
         }
 
-        // Resolve hostname to IP(s) for private range check
-        $ips = gethostbynamel($host);
-        if ($ips === false) {
-            if (filter_var($host, FILTER_VALIDATE_IP)) {
-                $ips = [$host];
-            } else {
-                throw new \RuntimeException('SSRF blocked: unable to resolve host');
+        // Resolve hostname to IP(s) for private range check. Numeric IP
+        // literals (decimal/hex/octal, inet_aton forms) are parsed BEFORE
+        // DNS: gethostbynamel() may wildcard-resolve them to a public IP
+        // while curl parses them as loopback/private (e.g. 0x7f000001 is
+        // 127.0.0.1 to curl, but resolved to a public IP here).
+        $literalIp = self::parseNumericIpLiteral($host);
+        if ($literalIp !== null) {
+            $ips = [$literalIp];
+        } else {
+            $ips = gethostbynamel($host);
+            if ($ips === false) {
+                if (filter_var($host, FILTER_VALIDATE_IP)) {
+                    $ips = [$host];
+                } else {
+                    throw new \RuntimeException('SSRF blocked: unable to resolve host');
+                }
             }
         }
 
@@ -142,6 +151,74 @@ final class Http
         }
 
         return $url;
+    }
+
+    /**
+     * Parse an inet_aton-style numeric IPv4 literal into a canonical
+     * dotted-quad string, or null when $host is not such a literal.
+     *
+     * curl (via inet_aton) accepts far more than dotted quads: a single
+     * number (decimal `2130706433`, hex `0x7f000001`, octal `017700000001`),
+     * short forms (`127.1`, `127.0.1`), and per-part bases (`0177.0.0.1`,
+     * `0x7f.0.0.1`). A hostname that merely looks hex-ish (`deadbeef`,
+     * `cafe`) is NOT a literal and returns null so normal DNS applies.
+     */
+    private static function parseNumericIpLiteral(string $host): ?string
+    {
+        $host = rtrim($host, '.');
+        if ($host === '' || !preg_match('/^[0-9a-fA-FxX.]+$/', $host)) {
+            return null;
+        }
+        $parts = explode('.', $host);
+        $count = count($parts);
+        if ($count > 4) {
+            return null;
+        }
+        $values = [];
+        foreach ($parts as $part) {
+            if ($part === '') {
+                return null;
+            }
+            $lower = strtolower($part);
+            if (str_starts_with($lower, '0x')) {
+                $hex = substr($part, 2);
+                if ($hex === '' || !ctype_xdigit($hex)) {
+                    return null;
+                }
+                $values[] = hexdec($hex);
+            } elseif (strlen($part) > 1 && $part[0] === '0' && ctype_digit($part)) {
+                if (!preg_match('/^[0-7]+$/', $part)) {
+                    return null; // e.g. 08/09: invalid octal, not a literal
+                }
+                $values[] = octdec($part);
+            } elseif (ctype_digit($part)) {
+                $values[] = (int) $part;
+            } else {
+                return null;
+            }
+        }
+        // inet_aton ranges: every part but the last is one octet; the
+        // last part holds the remaining bytes (up to 32 bits for a single
+        // number, 24 for a.b, 16 for a.b.c, 8 for a.b.c.d).
+        for ($i = 0; $i < $count - 1; $i++) {
+            if ($values[$i] > 255) {
+                return null;
+            }
+        }
+        $maxLast = (1 << (8 * (5 - $count))) - 1;
+        if ($values[$count - 1] > $maxLast) {
+            return null;
+        }
+        $octets = [];
+        for ($i = 0; $i < $count - 1; $i++) {
+            $octets[] = (int) $values[$i];
+        }
+        $last = (int) $values[$count - 1];
+        $remaining = 4 - ($count - 1);
+        for ($i = $remaining - 1; $i >= 0; $i--) {
+            $octets[] = ($last >> (8 * $i)) & 0xff;
+        }
+        return implode('.', $octets);
     }
 
     private static function isPrivateIp(string $ip): bool
@@ -256,99 +333,138 @@ final class Http
 
         $url = self::validateUrl($url);
         $startTime = microtime(true);
+        // Overall deadline: the configured timeout bounds the whole
+        // redirect chain, not each hop (see request()).
+        $deadline = $startTime + self::$timeout;
+        $redirects = 0;
+        $currentMethod = $method;
+        $currentData = $data;
+        $currentUrl = $url;
+        $currentHeaders = array_merge(self::$defaultHeaders, $headers);
 
-        $body = '';
-        $rawHeaders = '';
+        // Redirects are followed MANUALLY, not via CURLOPT_FOLLOWLOCATION:
+        // curl would fetch the target without re-running SSRF validation,
+        // so a public URL 301-redirecting to a loopback/private address
+        // would bypass the check. Every hop is re-validated here.
+        while (true) {
+            /** @var array{status: int|null, location: string|null, body: string, headers: string} $hop */
+            $hop = ['status' => null, 'location' => null, 'body' => '', 'headers' => ''];
 
-        $ch = curl_init();
-        /** @var array<int, mixed> $curlOpts */
-        $curlOpts = [
-            CURLOPT_URL => $url,
-            CURLOPT_TIMEOUT => self::$timeout,
-            CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS => 5,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-        ];
-        if (!self::$verifySsl) {
-            $curlOpts[CURLOPT_SSL_VERIFYPEER] = false;
-            $curlOpts[CURLOPT_SSL_VERIFYHOST] = 0;
-        }
-        curl_setopt_array($ch, $curlOpts);
-
-        $allHeaders = array_merge(self::$defaultHeaders, $headers);
-
-        if ($method !== 'GET' && $method !== '') {
-            curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
-        }
-
-        if ($data !== null) {
-            $data = self::encodeBody($data, $allHeaders);
-            if (is_string($data) && $data !== '') {
-                curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
-            }
-        }
-
-        if ($allHeaders !== []) {
-            $formatted = [];
-            foreach ($allHeaders as $k => $v) {
-                $formatted[] = "{$k}: {$v}";
-            }
-            curl_setopt($ch, CURLOPT_HTTPHEADER, $formatted);
-        }
-
-        $writeFn = static function (mixed $handle, string $chunk) use ($onChunk, &$body): int {
-            $body .= $chunk;
-            if ($onChunk !== null) {
-                $onChunk($chunk);
-            }
-            return strlen($chunk);
-        };
-        curl_setopt($ch, CURLOPT_WRITEFUNCTION, $writeFn);
-        $headerFn = static function (mixed $handle, string $header) use (&$rawHeaders): int {
-            $rawHeaders .= $header;
-            return strlen($header);
-        };
-        curl_setopt($ch, CURLOPT_HEADERFUNCTION, $headerFn);
-
-        $success = curl_exec($ch);
-        $error = curl_error($ch);
-        /** @var array{http_code: int} $info */
-        $info = curl_getinfo($ch);
-        curl_close($ch);
-
-        $durationMs = (microtime(true) - $startTime) * 1000;
-        $capturedStatus = $info['http_code'];
-
-        if ($success === false) {
-            if (self::$captureEnabled) {
-                self::$capturedCalls[] = [
-                    'method' => $method,
-                    'url' => self::sanitizeUrl($url),
-                    'status' => $capturedStatus,
-                    'duration_ms' => round($durationMs, 2),
-                    'error' => $error,
-                ];
-            }
-            throw new RuntimeException("HTTP request failed: {$error}");
-        }
-
-        if (self::$captureEnabled) {
-            self::$capturedCalls[] = [
-                'method' => $method,
-                'url' => self::sanitizeUrl($url),
-                'status' => $capturedStatus,
-                'duration_ms' => round($durationMs, 2),
-                'error' => '',
+            $ch = curl_init();
+            /** @var array<int, mixed> $curlOpts */
+            $curlOpts = [
+                CURLOPT_URL => $currentUrl,
+                CURLOPT_TIMEOUT => max(1, (int) ceil($deadline - microtime(true))),
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             ];
-        }
+            if (!self::$verifySsl) {
+                $curlOpts[CURLOPT_SSL_VERIFYPEER] = false;
+                $curlOpts[CURLOPT_SSL_VERIFYHOST] = 0;
+            }
+            curl_setopt_array($ch, $curlOpts);
 
-        return new HttpResponse(
-            $info['http_code'],
-            $body,
-            $rawHeaders,
-        );
+            if ($currentMethod !== 'GET' && $currentMethod !== '') {
+                curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $currentMethod);
+            }
+
+            if ($currentData !== null) {
+                $encoded = self::encodeBody($currentData, $currentHeaders);
+                if (is_string($encoded) && $encoded !== '') {
+                    curl_setopt($ch, CURLOPT_POSTFIELDS, $encoded);
+                }
+            }
+
+            if ($currentHeaders !== []) {
+                $formatted = [];
+                foreach ($currentHeaders as $k => $v) {
+                    $formatted[] = "{$k}: {$v}";
+                }
+                curl_setopt($ch, CURLOPT_HTTPHEADER, $formatted);
+            }
+
+            $writeFn = static function (mixed $handle, string $chunk) use ($onChunk, &$hop): int {
+                // A redirect hop's body is discarded, exactly as curl did
+                // under FOLLOWLOCATION: only the final response reaches the
+                // caller, live chunk by chunk. Headers are fully parsed
+                // before any body chunk arrives, so $hop['status'] and
+                // $hop['location'] are already final here.
+                if (
+                    $hop['status'] !== null
+                    && in_array($hop['status'], [301, 302, 303, 307, 308], true)
+                    && $hop['location'] !== null
+                ) {
+                    return strlen($chunk);
+                }
+                $hop['body'] .= $chunk;
+                if ($onChunk !== null) {
+                    $onChunk($chunk);
+                }
+                return strlen($chunk);
+            };
+            curl_setopt($ch, CURLOPT_WRITEFUNCTION, $writeFn);
+            $headerFn = static function (mixed $handle, string $header) use (&$hop): int {
+                $hop['headers'] .= $header;
+                if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $header, $m) === 1) {
+                    $hop['status'] = (int) $m[1];
+                } elseif (str_starts_with(strtolower($header), 'location:')) {
+                    $hop['location'] = trim(substr($header, strlen('location:')));
+                }
+                return strlen($header);
+            };
+            curl_setopt($ch, CURLOPT_HEADERFUNCTION, $headerFn);
+
+            $success = curl_exec($ch);
+            $error = curl_error($ch);
+            /** @var array{http_code: int} $info */
+            $info = curl_getinfo($ch);
+            curl_close($ch);
+
+            $durationMs = (microtime(true) - $startTime) * 1000;
+            $capturedStatus = $info['http_code'];
+
+            if ($success === false) {
+                if (self::$captureEnabled) {
+                    self::$capturedCalls[] = [
+                        'method' => $method,
+                        'url' => self::sanitizeUrl($url),
+                        'status' => $capturedStatus,
+                        'duration_ms' => round($durationMs, 2),
+                        'error' => $error,
+                    ];
+                }
+                throw new RuntimeException("HTTP request failed: {$error}");
+            }
+
+            $status = $hop['status'] ?? $info['http_code'];
+            if ($hop['location'] === null || !in_array($status, [301, 302, 303, 307, 308], true)) {
+                if (self::$captureEnabled) {
+                    self::$capturedCalls[] = [
+                        'method' => $method,
+                        'url' => self::sanitizeUrl($url),
+                        'status' => $capturedStatus,
+                        'duration_ms' => round($durationMs, 2),
+                        'error' => '',
+                    ];
+                }
+
+                return new HttpResponse(
+                    $status,
+                    $hop['body'],
+                    $hop['headers'],
+                );
+            }
+
+            if ($redirects >= 5) {
+                throw new RuntimeException('HTTP request failed: Maximum (5) redirects hit');
+            }
+            $redirects++;
+
+            $nextUrl = self::validateUrl(self::resolveRedirectUrl($currentUrl, $hop['location']));
+            $currentHeaders = self::stripAuthOnOriginChange($currentHeaders, $currentUrl, $nextUrl);
+            [$currentMethod, $currentData] = self::redirectMethodAndBody($status, $currentMethod, $currentData);
+            $currentUrl = $nextUrl;
+        }
     }
 
     /**
@@ -389,7 +505,7 @@ final class Http
      * sent a form-urlencoded payload (e.g. Cloudflare Turnstile siteverify)
      * were rejected with missing-input-secret.
      *
-     * @param array<string, string> $allHeaders Merged default + request headers.
+     * @param array<int|string, string> $allHeaders Merged default + request headers.
      */
     private static function encodeBody(mixed $data, array $allHeaders): mixed
     {
@@ -421,6 +537,160 @@ final class Http
         return $scheme . '://' . $host . $port . $path;
     }
 
+    /**
+     * Resolve a redirect Location against the current URL (RFC 3986 §5.2).
+     * Handles absolute URLs, protocol-relative URLs, absolute paths and
+     * relative paths (with dot-segment removal). Any fragment is dropped:
+     * curl never sends fragments, and they must not leak into the next hop.
+     * A non-HTTP(S) target is refused outright.
+     */
+    private static function resolveRedirectUrl(string $currentUrl, string $location): string
+    {
+        $location = trim($location);
+        if ($location === '') {
+            throw new RuntimeException('Invalid redirect: empty Location header');
+        }
+        $parsed = parse_url($location);
+        if ($parsed === false) {
+            throw new RuntimeException('Invalid redirect: unable to parse Location header');
+        }
+        // Absolute URL with a scheme.
+        if (isset($parsed['scheme'])) {
+            $scheme = strtolower($parsed['scheme']);
+            if ($scheme !== 'http' && $scheme !== 'https') {
+                throw new RuntimeException('SSRF blocked: redirect to non-HTTP(S) URL');
+            }
+            return self::stripFragment($location);
+        }
+        $base = parse_url($currentUrl);
+        if ($base === false) {
+            throw new RuntimeException('Invalid redirect: unable to parse current URL');
+        }
+        // Protocol-relative: //host/path — inherit the current scheme.
+        if (isset($parsed['host'])) {
+            return ($base['scheme'] ?? 'http') . ':' . self::stripFragment($location);
+        }
+        $authority = '';
+        if (isset($base['user'])) {
+            $authority .= $base['user'];
+            if (isset($base['pass'])) {
+                $authority .= ':' . $base['pass'];
+            }
+            $authority .= '@';
+        }
+        $authority .= $base['host'] ?? '';
+        if (isset($base['port'])) {
+            $authority .= ':' . $base['port'];
+        }
+        $path = $parsed['path'] ?? '';
+        if ($path === '') {
+            // e.g. Location: ?page=2 — keep the base path, replace query.
+            $merged = $base['path'] ?? '/';
+        } elseif (str_starts_with($path, '/')) {
+            $merged = $path;
+        } else {
+            $basePath = $base['path'] ?? '/';
+            $dir = substr($basePath, 0, (int) strrpos($basePath, '/') + 1);
+            $merged = self::removeDotSegments($dir . $path);
+        }
+        $url = ($base['scheme'] ?? 'http') . '://' . $authority . $merged;
+        if (isset($parsed['query'])) {
+            $url .= '?' . $parsed['query'];
+        }
+        return $url;
+    }
+
+    private static function stripFragment(string $url): string
+    {
+        $pos = strpos($url, '#');
+        return $pos === false ? $url : substr($url, 0, $pos);
+    }
+
+    /** RFC 3986 §5.2.4 dot-segment removal (keeps the leading slash). */
+    private static function removeDotSegments(string $path): string
+    {
+        $segments = explode('/', $path);
+        $out = [];
+        foreach ($segments as $seg) {
+            if ($seg === '.') {
+                continue;
+            }
+            if ($seg === '..') {
+                if (count($out) > 1 || (count($out) === 1 && $out[0] !== '')) {
+                    array_pop($out);
+                }
+                continue;
+            }
+            $out[] = $seg;
+        }
+        $result = implode('/', $out);
+        $last = $segments[count($segments) - 1];
+        if ($result !== '' && !str_ends_with($result, '/') && ($last === '.' || $last === '..')) {
+            $result .= '/';
+        }
+        return $result === '' ? '/' : $result;
+    }
+
+    /** Extract the first Location header value from a raw header block. */
+    private static function extractLocation(string $rawHeaders): ?string
+    {
+        if (preg_match('/^Location:\s*(.+?)\s*$/mi', $rawHeaders, $m) === 1) {
+            return trim($m[1]);
+        }
+        return null;
+    }
+
+    /**
+     * Method/body for the next hop after a redirect, mirroring curl's
+     * FOLLOWLOCATION semantics: 301/302 switch POST to GET; 303 switches
+     * everything except HEAD to GET; 307/308 re-send method + body.
+     *
+     * @return array{0: string, 1: mixed} [method, data]
+     */
+    private static function redirectMethodAndBody(int $status, string $method, mixed $data): array
+    {
+        if ($status === 307 || $status === 308) {
+            return [$method, $data];
+        }
+        if ($status === 303) {
+            return $method === 'HEAD' ? [$method, $data] : ['GET', null];
+        }
+        // 301 / 302: only POST becomes GET.
+        return $method === 'POST' ? ['GET', null] : [$method, $data];
+    }
+
+    /**
+     * Drop the Authorization header when a redirect leaves the original
+     * origin (host change, or https→http downgrade) — the same stripping
+     * curl did under FOLLOWLOCATION, so credentials never leak to the
+     * redirect target's host. Header keys are normally strings, but a
+     * caller may pass a bare 'Name: value' list (integer keys), so both
+     * forms are handled.
+     *
+     * @param array<int|string, string> $headers
+     * @return array<int|string, string>
+     */
+    private static function stripAuthOnOriginChange(array $headers, string $fromUrl, string $toUrl): array
+    {
+        $from = parse_url($fromUrl);
+        $to = parse_url($toUrl);
+        $sameHost = isset($from['host'], $to['host'])
+            && strtolower($from['host']) === strtolower($to['host']);
+        $downgrade = ($from['scheme'] ?? 'http') === 'https' && ($to['scheme'] ?? 'http') === 'http';
+        if ($sameHost && !$downgrade) {
+            return $headers;
+        }
+        foreach ($headers as $k => $v) {
+            $name = is_int($k)
+                ? strtolower(trim(explode(':', (string) $v, 2)[0]))
+                : strtolower((string) $k);
+            if ($name === 'authorization') {
+                unset($headers[$k]);
+            }
+        }
+        return $headers;
+    }
+
     /** @param array<string, string> $headers */
     private static function request(string $method, string $url, mixed $data, array $headers): HttpResponse
     {
@@ -430,89 +700,113 @@ final class Http
 
         $url = self::validateUrl($url);
         $startTime = microtime(true);
+        // Overall deadline: the configured timeout bounds the whole
+        // redirect chain, not each hop — curl's CURLOPT_TIMEOUT behaved
+        // the same way under FOLLOWLOCATION.
+        $deadline = $startTime + self::$timeout;
+        $redirects = 0;
+        $currentMethod = $method;
+        $currentData = $data;
+        $currentUrl = $url;
+        $currentHeaders = array_merge(self::$defaultHeaders, $headers);
 
-        $ch = curl_init();
-        /** @var array<int, mixed> $curlOpts */
-        $curlOpts = [
-            CURLOPT_URL => $url,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => self::$timeout,
-            CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS => 5,
-            CURLOPT_HEADER => true,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-        ];
-        if (!self::$verifySsl) {
-            $curlOpts[CURLOPT_SSL_VERIFYPEER] = false;
-            $curlOpts[CURLOPT_SSL_VERIFYHOST] = 0;
-        }
-        curl_setopt_array($ch, $curlOpts);
-
-        $allHeaders = array_merge(self::$defaultHeaders, $headers);
-
-        if ($method !== 'GET' && $method !== '') {
-            curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
-        }
-
-        if ($data !== null) {
-            $data = self::encodeBody($data, $allHeaders);
-            if (is_string($data) && $data !== '') {
-                curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
-            }
-        }
-
-        if ($allHeaders !== []) {
-            $formatted = [];
-            foreach ($allHeaders as $k => $v) {
-                $formatted[] = "{$k}: {$v}";
-            }
-            curl_setopt($ch, CURLOPT_HTTPHEADER, $formatted);
-        }
-
-        $response = curl_exec($ch);
-        $error = curl_error($ch);
-        /** @var array{header_size: int, http_code: int} $info */
-        $info = curl_getinfo($ch);
-        curl_close($ch);
-
-        $durationMs = (microtime(true) - $startTime) * 1000;
-        $capturedStatus = $info['http_code'];
-
-        if ($response === false) {
-            // Capture failed request with error
-            if (self::$captureEnabled) {
-                self::$capturedCalls[] = [
-                    'method' => $method,
-                    'url' => self::sanitizeUrl($url),
-                    'status' => $capturedStatus,
-                    'duration_ms' => round($durationMs, 2),
-                    'error' => $error,
-                ];
-            }
-            throw new RuntimeException("HTTP request failed: {$error}");
-        }
-
-        // Capture successful request
-        if (self::$captureEnabled) {
-            self::$capturedCalls[] = [
-                'method' => $method,
-                'url' => self::sanitizeUrl($url),
-                'status' => $capturedStatus,
-                'duration_ms' => round($durationMs, 2),
-                'error' => '',
+        while (true) {
+            $ch = curl_init();
+            /** @var array<int, mixed> $curlOpts */
+            $curlOpts = [
+                CURLOPT_URL => $currentUrl,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => max(1, (int) ceil($deadline - microtime(true))),
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_HEADER => true,
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             ];
+            if (!self::$verifySsl) {
+                $curlOpts[CURLOPT_SSL_VERIFYPEER] = false;
+                $curlOpts[CURLOPT_SSL_VERIFYHOST] = 0;
+            }
+            curl_setopt_array($ch, $curlOpts);
+
+            if ($currentMethod !== 'GET' && $currentMethod !== '') {
+                curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $currentMethod);
+            }
+
+            if ($currentData !== null) {
+                $encoded = self::encodeBody($currentData, $currentHeaders);
+                if (is_string($encoded) && $encoded !== '') {
+                    curl_setopt($ch, CURLOPT_POSTFIELDS, $encoded);
+                }
+            }
+
+            if ($currentHeaders !== []) {
+                $formatted = [];
+                foreach ($currentHeaders as $k => $v) {
+                    $formatted[] = "{$k}: {$v}";
+                }
+                curl_setopt($ch, CURLOPT_HTTPHEADER, $formatted);
+            }
+
+            $response = curl_exec($ch);
+            $error = curl_error($ch);
+            /** @var array{header_size: int, http_code: int} $info */
+            $info = curl_getinfo($ch);
+            curl_close($ch);
+
+            $durationMs = (microtime(true) - $startTime) * 1000;
+            $capturedStatus = $info['http_code'];
+
+            if ($response === false) {
+                // Capture failed request with error
+                if (self::$captureEnabled) {
+                    self::$capturedCalls[] = [
+                        'method' => $method,
+                        'url' => self::sanitizeUrl($url),
+                        'status' => $capturedStatus,
+                        'duration_ms' => round($durationMs, 2),
+                        'error' => $error,
+                    ];
+                }
+                throw new RuntimeException("HTTP request failed: {$error}");
+            }
+
+            $headerSize = $info['header_size'];
+            $body = substr((string) $response, $headerSize);
+            $rawHeaders = substr((string) $response, 0, $headerSize);
+            $status = $info['http_code'];
+
+            $location = self::extractLocation($rawHeaders);
+            if ($location === null || !in_array($status, [301, 302, 303, 307, 308], true)) {
+                // Final response (also: a 3xx without Location).
+                if (self::$captureEnabled) {
+                    self::$capturedCalls[] = [
+                        'method' => $method,
+                        'url' => self::sanitizeUrl($url),
+                        'status' => $capturedStatus,
+                        'duration_ms' => round($durationMs, 2),
+                        'error' => '',
+                    ];
+                }
+
+                return new HttpResponse(
+                    $status,
+                    $body,
+                    $rawHeaders,
+                );
+            }
+
+            if ($redirects >= 5) {
+                throw new RuntimeException('HTTP request failed: Maximum (5) redirects hit');
+            }
+            $redirects++;
+
+            // Redirects are followed MANUALLY, not via CURLOPT_FOLLOWLOCATION:
+            // curl would fetch the target without re-running SSRF validation,
+            // so a public URL 301-redirecting to a loopback/private address
+            // would bypass the check. Every hop is re-validated here.
+            $nextUrl = self::validateUrl(self::resolveRedirectUrl($currentUrl, $location));
+            $currentHeaders = self::stripAuthOnOriginChange($currentHeaders, $currentUrl, $nextUrl);
+            [$currentMethod, $currentData] = self::redirectMethodAndBody($status, $currentMethod, $currentData);
+            $currentUrl = $nextUrl;
         }
-
-        $headerSize = $info['header_size'];
-        $body = substr((string) $response, $headerSize);
-        $rawHeaders = substr((string) $response, 0, $headerSize);
-
-        return new HttpResponse(
-            $info['http_code'],
-            $body,
-            $rawHeaders,
-        );
     }
 }
