@@ -250,6 +250,10 @@ class QueryBuilder
      * A bare single-argument call, ->where('col'), throws: it used to
      * silently become `col IS NULL`, which hid typos and logic errors.
      * Use ->where('col', null) explicitly when IS NULL is what you mean.
+     *
+     * An array value also throws (InvalidArgumentException): it used to be
+     * bound verbatim and stringified to "Array" by PDO. Use
+     * ->whereIn('col', [...]) for a list of values.
      */
     public function where(string|Closure $column, mixed $operatorOrValue = null, mixed $value = null): self
     {
@@ -1467,6 +1471,16 @@ class QueryBuilder
         bool $hasExplicitValue
     ): self {
         [$operator, $resolvedValue] = $this->resolveOperatorAndValue($operatorOrValue, $value, $hasExplicitValue);
+
+        // L14-1: an array bound as a scalar was stringified to "Array" by
+        // PDO, returned [] with a PHP warning and no error. There is no
+        // silent expansion to whereIn(): the caller must say what they mean.
+        if (is_array($resolvedValue)) {
+            throw new \InvalidArgumentException(
+                "where() does not accept an array value for '{$column}': " .
+                "use whereIn('{$column}', [...]) instead."
+            );
+        }
 
         // Handle null comparisons: = NULL → IS NULL, !=/<> NULL → IS NOT NULL
         if ($resolvedValue === null && in_array($operator, ['=', '!=', '<>'], true)) {

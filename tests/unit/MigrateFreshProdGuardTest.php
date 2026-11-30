@@ -20,6 +20,10 @@ final class MigrateFreshProdGuardTest extends TestCase
     private string $basePath;
     private string $dbPath;
 
+    /** @var string|false */
+    private $origPutenvAppEnv = false;
+    private ?string $origServerAppEnv = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -27,7 +31,10 @@ final class MigrateFreshProdGuardTest extends TestCase
             define('BASE_PATH', dirname(__DIR__, 2));
         }
         Env::reset();
+        $this->origPutenvAppEnv = getenv('APP_ENV');
+        $this->origServerAppEnv = $_ENV['APP_ENV'] ?? null;
         putenv('APP_ENV=testing');
+        $_ENV['APP_ENV'] = 'testing';
         $this->basePath = sys_get_temp_dir() . '/siro_mf_prod_' . uniqid();
         mkdir($this->basePath . '/config', 0777, true);
         mkdir($this->basePath . '/database/migrations', 0777, true);
@@ -52,7 +59,16 @@ final class MigrateFreshProdGuardTest extends TestCase
 
     protected function tearDown(): void
     {
-        putenv('APP_ENV');
+        if ($this->origPutenvAppEnv === false) {
+            putenv('APP_ENV');
+        } else {
+            putenv('APP_ENV=' . $this->origPutenvAppEnv);
+        }
+        if ($this->origServerAppEnv === null) {
+            unset($_ENV['APP_ENV']);
+        } else {
+            $_ENV['APP_ENV'] = $this->origServerAppEnv;
+        }
         Env::reset();
         Cache::reset();
         Database::purgeAll();
@@ -60,6 +76,17 @@ final class MigrateFreshProdGuardTest extends TestCase
             \Siro\Core\Tests\TestFilesystem::removeDirectory($this->basePath);
         }
         parent::tearDown();
+    }
+
+    /**
+     * Post-v1.6.1 (M18): real server env wins over .env, so "production"
+     * must be set in the real environment — a .env value alone no longer
+     * overrides the process env.
+     */
+    private function setRealAppEnv(string $appEnv): void
+    {
+        putenv('APP_ENV=' . $appEnv);
+        $_ENV['APP_ENV'] = $appEnv;
     }
 
     private function writeEnv(string $appEnv): void
@@ -83,6 +110,7 @@ final class MigrateFreshProdGuardTest extends TestCase
     public function testProductionWithoutForceAbortsAndKeepsTables(): void
     {
         $this->writeEnv('production');
+        $this->setRealAppEnv('production');
         $pdo = new \PDO('sqlite:' . $this->dbPath);
         $pdo->exec('CREATE TABLE old_table (id INTEGER PRIMARY KEY)');
         $pdo = null;
@@ -99,6 +127,7 @@ final class MigrateFreshProdGuardTest extends TestCase
     public function testProductionWithForceRuns(): void
     {
         $this->writeEnv('production');
+        $this->setRealAppEnv('production');
         $cmd = new MigrateFreshCommand($this->basePath);
         ob_start();
         $code = $cmd->run(['--force']);

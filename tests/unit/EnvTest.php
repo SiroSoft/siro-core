@@ -70,10 +70,13 @@ final class EnvTest extends TestCase
 
     public function testLoadHandlesEqualsInValue(): void
     {
+        // Post-v1.6.1 (M18): JWT_SECRET is set in the real test env
+        // (bootstrap placeholder), so a .env value for it no longer wins.
+        // The equals-in-value parsing is exercised with a fresh key.
         $file = tempnam(sys_get_temp_dir(), 'env');
-        file_put_contents($file, 'JWT_SECRET=abc=def');
+        file_put_contents($file, 'EQUALS_TEST=abc=def');
         Env::load($file);
-        $this->assertEquals('abc=def', Env::get('JWT_SECRET'));
+        $this->assertEquals('abc=def', Env::get('EQUALS_TEST'));
         unlink($file);
     }
 
@@ -175,14 +178,18 @@ final class EnvTest extends TestCase
 
     public function testCacheGeneratesPhpFile(): void
     {
+        // Post-v1.6.1 (L12): the cache is always encrypted when APP_KEY is
+        // valid — never plaintext. With a short/missing APP_KEY cache()
+        // refuses (see Post161CoreTest).
         $originalAppKey = $_ENV['APP_KEY'] ?? '';
-        $_ENV['APP_KEY'] = '';
-        putenv('APP_KEY=');
+        $appKey = 'test_app_key_for_env_cache_32chars!!';
+        $_ENV['APP_KEY'] = $appKey;
+        putenv('APP_KEY=' . $appKey);
 
         $cacheDir = sys_get_temp_dir() . '/siro_env_test_' . uniqid();
         $envFile = $cacheDir . '/.env';
         @mkdir($cacheDir, 0777, true);
-        file_put_contents($envFile, "CACHE_TEST=cached_value");
+        file_put_contents($envFile, "APP_KEY={$appKey}\nCACHE_TEST=cached_value");
 
         Env::reset();
         Env::load($envFile);
@@ -192,8 +199,12 @@ final class EnvTest extends TestCase
         $cacheFile = $cacheDir . '/storage/framework/env.php';
         $this->assertFileExists($cacheFile);
 
-        $loaded = json_decode(substr((string) file_get_contents($cacheFile), 14), true);
+        // Encrypted payload: the value must not appear in plaintext.
+        $content = (string) file_get_contents($cacheFile);
+        $this->assertStringNotContainsString('cached_value', $content);
+        $loaded = json_decode(\Siro\Core\Encrypter::decrypt(substr($content, 14), $appKey), true);
         $this->assertIsArray($loaded);
+        $this->assertSame('cached_value', $loaded['CACHE_TEST'] ?? null);
 
         if ($originalAppKey !== '') {
             $_ENV['APP_KEY'] = $originalAppKey;

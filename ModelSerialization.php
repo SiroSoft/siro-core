@@ -187,6 +187,12 @@ trait ModelSerialization
      * scalar (so it round-trips back to the same string on read);
      * `null` stays `null`.
      *
+     * `array` and `object` casts follow the exact same rules (M14): without
+     * this an array bound verbatim, PDO stringified it to the literal
+     * `"Array"` (data destroyed, no error), and an object fatalled on the
+     * string conversion. The read side (`castAttribute`) already decodes a
+     * JSON string for both casts, so encoding here makes them round-trip.
+     *
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
@@ -199,16 +205,18 @@ trait ModelSerialization
                     $data[$key] = !empty($value) ? 1 : 0;
                 }
             }
-            if ($cast === 'json' && is_string($value)) {
-                if (!$this->isJsonString($value)) {
-                    $encoded = json_encode($value);
-                    if ($encoded !== false) {
-                        $data[$key] = $encoded;
+            if ($cast === 'json' || $cast === 'array' || $cast === 'object') {
+                if (is_string($value)) {
+                    if (!$this->isJsonString($value)) {
+                        $encoded = json_encode($value);
+                        if ($encoded !== false) {
+                            $data[$key] = $encoded;
+                        }
                     }
+                } elseif (is_array($value) || is_object($value)) {
+                    $encoded = json_encode($value);
+                    $data[$key] = $encoded === false ? ($cast === 'object' ? '{}' : '[]') : $encoded;
                 }
-            } elseif ($cast === 'json' && (is_array($value) || is_object($value))) {
-                $encoded = json_encode($value);
-                $data[$key] = $encoded === false ? '[]' : $encoded;
             }
         }
         return $data;
