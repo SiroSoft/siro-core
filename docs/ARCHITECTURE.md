@@ -444,3 +444,47 @@ These decisions shape SiroPHP's identity as a fast, simple, and secure micro-fra
 4. **Developer Experience** - Powerful CLI tools, clear error messages
 
 For questions or proposals to change these decisions, please open an issue on GitHub.
+
+---
+
+## Runtime Behaviour Notes
+
+Behaviour of shipped features that is easy to get wrong. These are
+statements about how the code behaves, not design aspirations.
+
+### Scheduler — `withoutOverlapping()` mutex
+
+`ScheduleTask::withoutOverlapping($expires = 1440)` guards a scheduled task
+against overlapping runs with a mutex keyed per task (stable key from the
+closure source location, or an explicit `->name()`).
+
+- **Acquisition is atomic.** `Schedule::run()` calls `markRun()`, which
+  acquires the mutex and returns `false` when another process already holds
+  it — there is deliberately no separate `isLocked()` check before it
+  (the check-then-mark gap let two simultaneous runs both execute;
+  fixed in v1.6.0, PR #116).
+- **The mutex is released when the task finishes.** The run is wrapped so
+  `unlock()` executes in a `finally` block after the task completes — the
+  mutex de-overlaps, it does not throttle. The TTL (`$expires`, default
+  1440 seconds = 24 minutes) remains only as a crash safety net: if the
+  worker dies mid-task, the key expires on its own instead of blocking the
+  task forever.
+- **Consequence:** an `everyMinute` task with `withoutOverlapping()` can
+  run every minute. (In v1.6.1 the mutex was never released, so the same
+  task ran at most once per TTL — once per 24 minutes by default. That
+  behaviour changed in the post-v1.6.1 fix round, queue lane R1C-N3.)
+
+### Storage — S3 `exists()`
+
+`Storage::exists($path)` dispatches on the driver: local files check the
+filesystem; the S3 driver issues a `HEAD` request against the object URL
+and returns `true` only for a 2xx status. Any other outcome — 404
+(absent), 403 (inaccessible), network failure — returns `false`; a failed
+HEAD is logged via `Logger::error()`.
+
+> **Known limitation (v1.6.1, http lane L1).** `s3Exists()` computes the
+> request signature but never sends the `Authorization` header, so real S3
+> answers 403 and `exists()` returns `false` even for objects that exist.
+> Until the http lane fix lands, do not rely on S3 `exists()` for
+> access decisions against real S3 — treat `false` as "absent or
+> inaccessible", not as "absent".

@@ -41,9 +41,13 @@ final class App
 
     /**
      * Super-fast boot: only essential services, everything else is lazy-loaded.
-     * Boot time: ~0.5ms (Linux + OPcache), ~2.4ms (Windows, cold).
-     * Windows is slower due to filesystem I/O (mkdir, file scanning).
-     * Measured via scripts/bench-boot.php. See BENCHMARK.md.
+     * In-process re-boot: ~0.5 ms avg (min ~0.4 ms) on Linux + OPcache without
+     * xdebug; ~6.5 ms avg with xdebug loaded. A fresh-process cold start
+     * (interpreter + autoload + boot) is ~85-120 ms on this VM — the ~0.5 ms
+     * figure is a warm, in-process re-boot, not a cold start.
+     * Peak memory at boot: ~4 MB allocated (~1.8 MB actually used).
+     * Measured 30 Nov 2026 (PHP 8.4.28) via scripts/bench-boot.php.
+     * See BENCHMARK.md.
      */
     public function boot(): void
     {

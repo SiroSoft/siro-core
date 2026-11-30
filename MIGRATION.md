@@ -1,18 +1,25 @@
 # Migration Guide
 
-**No breaking changes.** All v0.x and v1.x versions maintain full backward compatibility.
+**Compatibility policy (v1.6.x).** The core framework follows semver:
+patch releases fix bugs, minor releases add features in a backward-compatible
+way, and breaking changes only land in a major release. Deprecated APIs are
+removed only after a deprecation period (deprecated in one minor, removed in
+the next major at the earliest). The experimental tracks — `Ai/` and anything
+explicitly marked EXPERIMENTAL — are exempt: they may change or be removed in
+a minor release. If you depend on an experimental API, pin the exact version.
 
 ---
 
-## v1.0 (Current)
+## v1.6 (Current)
 
-No migration needed from v0.41.x. Just update:
+No migration needed from v1.5.x. Just update:
 
 ```bash
-composer update sirosoft/core:^1.0
+composer update sirosoft/core:^1.6
 ```
 
-See `UPGRADE.md` for the full v0.27 → v1.0 guide.
+See `UPGRADE.md` for the per-release upgrade notes (including the v1.6.0
+behaviour changes in the `Ai/` experimental track).
 
 ---
 

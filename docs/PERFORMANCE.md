@@ -15,41 +15,67 @@ SiroPHP is engineered for maximum performance. This guide covers benchmarking, o
 
 ## 📊 Benchmark Results
 
+### Method (re-measured 30 Nov 2026)
+
+- **Hardware:** shared VM, 1.5 vCPU, 6 GB RAM (other tracks' verifications
+  run concurrently — expect run-to-run jitter, especially max values).
+- **OS:** Linux (Ubuntu 24.04). PHP 8.4.28, OPcache enabled
+  (`opcache.enable_cli=1`), xdebug off unless noted, JIT off.
+- **Tools:** `scripts/bench-boot.php` (cold boot) and direct in-process
+  harnesses over `Router`/`RouteMatcher` (dispatch/matcher). No HTTP, no
+  network, no database — these are framework-overhead numbers, not
+  production throughput. For real HTTP throughput, see
+  [BENCHMARK.md](../BENCHMARK.md) (k6 against a staging app).
+
 ### Cold Boot Performance
 
-Benchmarked on Linux 6.8, PHP 8.2, OPcache enabled. Windows may be ~5-8x slower due to filesystem I/O.
-
-```
-App boot + dispatch:    0.87ms  (Linux, OPcache warm)
-Memory overhead:        +16KB
-```
-
-### Warm Request Throughput
-
-```
-GET / (root):           522,459 ops/s
-GET /nonexistent:       831,214 ops/s
-POST /auth/login:       161 ops/s (with middleware)
-POST /auth/register:    147 ops/s (with validation)
+```text
+In-process re-boot, xdebug absent:  avg ~0.54 ms, min ~0.39 ms, max ~3.5 ms
+In-process re-boot, xdebug off:     avg ~1.06 ms, min ~0.40 ms, max ~7.4 ms
+In-process re-boot, xdebug loaded:  avg ~6.5 ms,  min ~0.57 ms, max ~79 ms
+Fresh-process cold start:           ~85–120 ms (interpreter + autoload + boot)
+Peak memory at boot:                ~4 MB allocated (~1.8 MB actually used)
 ```
 
-### Router Performance
+`scripts/bench-boot.php`, 50 iterations after 5 warmup. The ~0.5 ms figure
+is a warm, in-process re-boot — NOT a cold start. A real cold process start
+is ~85–120 ms, dominated by PHP startup and first-compile (CLI OPcache has
+no cross-process cache). The old "0.87 ms / +16 KB" numbers from the PHP 8.2
+era are withdrawn; they were measured on different hardware with a
+different methodology and do not reproduce here.
 
+### Route Matching (matcher only, in-process)
+
+```text
+Static route match:     ~211,000 ops/s  (~0.0047 ms/op)
+Param route match:      ~307,000 ops/s  (~0.0033 ms/op)
+Multi-param route:      ~526,000 ops/s  (~0.0019 ms/op)
+404 miss:               ~577,000 ops/s  (~0.0017 ms/op)
 ```
-Static route match:     514,954 ops/s
-Param route match:      290,022 ops/s
-Multi-param route:      243,064 ops/s
-Grouped route:          893,736 ops/s ⭐
-404 miss:               688,720 ops/s
+
+`RouteMatcher::match()` called directly, 100,000 iterations after warmup.
+These are matcher numbers only — they exclude request construction, the
+middleware pipeline, the handler, and response building.
+
+### Full Dispatch (request → response, in-process)
+
+```text
+Full dispatch (pre-built request):  ~16,500 ops/s  (~0.061 ms/op)
 ```
+
+`Router::dispatch()` with a pre-built `Request`, a closure handler returning
+`[]`, and `Response::json()` — i.e. the whole framework path except HTTP
+I/O. The old "Warm Request Throughput" table (~522K ops/s for `GET /`) is
+withdrawn: those numbers measured the matcher, not requests. A full
+dispatch costs ~0.06 ms, not ~0.002 ms.
 
 ### Summary
 
-```
-Average throughput:     398,563 ops/s
-Best throughput:        893,736 ops/s
-Fastest request:        ~0.00ms (sub-millisecond!)
-Memory per request:     +0KB (zero overhead!)
+```text
+Cold start (fresh process):  ~85–120 ms
+Warm re-boot (in-process):   ~0.5 ms avg (no xdebug)
+Full dispatch:               ~0.061 ms/op (~16.5K ops/s)
+Peak memory at boot:         ~4 MB allocated
 ```
 
 ---

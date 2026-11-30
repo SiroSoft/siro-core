@@ -4,7 +4,7 @@
 
 | Issue | Fix |
 |-------|-----|
-| Boot touched the 2 ms budget (F-B, re-score 27/11): `App::discoverPackageProviders()` `json_decode`d the whole `vendor/composer/installed.json` (323 KB) on every boot although no package declares a provider | Early return unless the literal key `"siro"` appears in the file (composer always serializes `extra.siro.providers` with that exact key, so a false negative cannot happen); boot min 1.72–1.83 ms → 0.43–0.44 ms (DoD < 2 ms met with margin). Regression tests: no-provider fixture, malformed JSON without the key, declared provider still discovered |
+| Boot touched the 2 ms budget (F-B, re-score 27/11): `App::discoverPackageProviders()` `json_decode`d the whole `vendor/composer/installed.json` (323 KB) on every boot although no package declares a provider | Early return unless the literal key `"siro"` appears in the file (composer always serializes `extra.siro.providers` with that exact key, so a false negative cannot happen); in-process re-boot min 1.72–1.83 ms → 0.39–0.57 ms (best case, warm OPcache; a fresh-process cold start is ~85–120 ms — re-measured 30 Nov 2026, PHP 8.4.28). Regression tests: no-provider fixture, malformed JSON without the key, declared provider still discovered |
 
 ## v1.5.1 — Fixed in this release
 
@@ -59,7 +59,7 @@ The following previously-listed issues were fixed in v0.35.1:
 | 30 commands missing from `help` | All 102 listed (v1.5.1) |
 | Vietnamese hardcoded messages | English |
 
-### Current Limitations (v1.5.2)
+### Current Limitations (v1.6.1)
 | Issue | Severity | Workaround |
 |-------|----------|------------|
 | `db:benchmark` SQLite-only (by design — cross-driver benchmarks aren't comparable) | Low | Compare within a driver |
@@ -69,7 +69,7 @@ The following previously-listed issues were fixed in v0.35.1:
 | Trace retention not automatic | Low | `log:cleanup --days=N` |
 | GitHub Actions checks currently informational (billing/spending limit) — verify locally; Linux/macOS CI runs not yet green | Low | `scripts/release-check.php` locally (PHPUnit + PHPStan max + composer audit) |
 | phpcs whole repo: 1 error + 15 warnings kept deliberately (see Unreleased in CHANGELOG) — 1 `MultipleClasses` in `LogReplayExecutionTest` (no PSR-4 mapping to split into), 11 `SideEffects` warnings in CLI entry-point scripts (by design: they declare + execute), 4 heredoc template lines in `MakeCrudCommand` (splitting them would change generator output) | Low | None needed |
-| Code coverage baseline not re-measured since v0.40.0 (2026-08-20); no xdebug/pcov driver on this machine as of 2026-11-28 | Low | See COVERAGE.md; current gate metric is 22,462 tests / 41,090 assertions, 0 failures |
+| Code coverage baseline not re-measured since v0.40.0 (2026-08-20); no xdebug/pcov driver on this machine as of 2026-11-28 | Low | See COVERAGE.md; current gate metric is 22,940 tests / 42,808 assertions, 0 failures (verified gate, 30 Nov 2026) |
 | `scripts/soak-harness.php`: `--port=N` has no effect on the health-check/workers (the base URL is built from the default port 18080 before argv is parsed) | Low | Run on the default port |
 
 ---
@@ -90,7 +90,9 @@ Siro uses QueryBuilder + Model. Full Eloquem ORM not available.
 
 CLI debugging only. No GUI like Laravel Telescope.
 
-**Why**: Keep zero JS dependencies, framework under 25k lines.
+**Why**: Keep zero JS dependencies, framework over 66,000 PHP lines
+(66,057 lines across 327 files, repo root excluding `vendor/` and `tests/`,
+measured 30 Nov 2026).
 
 **Workaround**: `log:trace`, `log:replay`, `debug:last`, `why`
 

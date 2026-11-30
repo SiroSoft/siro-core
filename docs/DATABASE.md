@@ -981,6 +981,32 @@ $maxScore = User::max('score');
 $exists = User::where('email', 'test@example.com')->exists();
 ```
 
+### Relation-count conditions: `has()`
+
+Filter models by how many related rows they have, without loading the
+relation:
+
+```php
+User::has('posts');            // users with >= 1 post  (EXISTS subquery)
+User::has('posts', '>=', 3);   // users with >= 3 posts (COUNT(*) subquery)
+User::has('posts', '<', 2);    // users with 0 or 1 posts
+```
+
+The operator is validated **verbatim** against an allow-list —
+`=`, `!=`, `<>`, `>`, `>=`, `<`, `<=`, `LIKE`, `NOT LIKE` — via
+`SqlCompiler::normalizeOperator()`. Any other operator throws
+`RuntimeException('Unsupported SQL operator: …')` instead of being silently
+rewritten. (An earlier version coerced unsupported operators — e.g. `<`
+became `>=` — and returned wrong rows; that is fixed since v1.6.0, PR #116.)
+
+Limits:
+
+- Nested relations are **not** supported by `has()` — `has('posts.comments')`
+  throws. Use `whereHas()` for nested relation conditions.
+- `has()` counts the relation as defined by the model's relation method;
+  it does not apply extra `where` constraints — use `whereHas('posts',
+  fn($q) => $q->where(...))` when the count itself needs conditions.
+
 ### When to Use DB::select() Instead of Model
 
 Use raw SQL via `DB::select()` for complex analytics that Models cannot express:

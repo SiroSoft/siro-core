@@ -1,7 +1,7 @@
-# API Surface — v1.0 Freeze
+# API Surface — v1.6.1
 
-**Version:** 1.0.0 (pending release gate)
-**Date:** 2026-08-27
+**Version:** 1.6.1
+**Date:** 2026-11-30
 **Purpose:** Define the public API contract for SemVer compliance from v1.0 onward.
 
 ---
@@ -171,17 +171,17 @@ over the existing `Http` client, keys are encrypted via `Encrypter`.
 
 ---
 
-## 4. CLI Commands (97 total)
+## 4. CLI Commands (105 total)
 
 ### Classification
 
 | Type | Count | Examples |
 |------|-------|---------|
-| STABLE | 87 | All `make:*`, `migrate*`, `db:*`, `log:*`, `test*`, `route:*`, `queue:*`, `config:*`, `env:*`, `serve`, `test` |
-| EXPERIMENTAL | 5 | `tinker`, `demo`, `mercure:subscribe`, `runtime`, `db` |
+| STABLE | 92 | All `make:*`, `migrate*`, `db:*`, `log:*`, `test*`, `route:*`, `queue:*`, `config:*`, `env:*`, `serve`, `test` |
+| EXPERIMENTAL | 8 | `tinker`, `demo`, `mercure:subscribe`, `runtime`, `db`, `ai:test-connection`, `make:agent`, `make:tool` |
 | INTERNAL | 5 | `debug:health`, `fix`, `optimize`, `doctor`, `new:project` |
 
-### All 97 Commands
+### All 105 Commands
 
 | # | Command | Classification |
 |---|---------|----------------|
@@ -283,13 +283,21 @@ over the existing `Http` client, keys are encrypted via `Encrypter`.
 | 96 | `trace:list` | STABLE |
 | 97 | `up` | STABLE |
 
-### Added in v1.6.0 (G9)
+### Added in v1.5.x
 
-Note: the §4/§8 totals (97 commands) predate v1.5.0 — the v1.5.x additions
-(`schedule:list`, `route:cache`, and the 102-command smoke fixes) were never
-counted here, so these rows continue the numbering from the last verified
-surface instead of renumbering the table. A full surface recount is out of
-G9 scope.
+The v1.5.x additions fill rows 98–102 (they were missing from this table
+before the v1.6.1 recount, which verified all 105 commands against the
+`Console::commandRegistry()` on main).
+
+| # | Command | Classification |
+|---|---------|----------------|
+| 98 | `api:contract` | STABLE |
+| 99 | `make:webhook` | STABLE |
+| 100 | `route:cache` | STABLE |
+| 101 | `schedule:list` | STABLE |
+| 102 | `webhook:test` | STABLE |
+
+### Added in v1.6.0 (G9)
 
 | # | Command | Classification |
 |---|---------|----------------|
@@ -297,17 +305,24 @@ G9 scope.
 | 104 | `make:agent` | EXPERIMENTAL (v1.6.0: G9 AI track) |
 | 105 | `make:tool` | EXPERIMENTAL (v1.6.0: G9 AI track) |
 
-### Aliases (7)
+### Aliases (3)
+
+The alias registry is `Console::aliases()` — exactly 3 entries, verified
+against `Console.php` on main. (An earlier draft of this document counted 7
+by mixing in shortcuts and hardcoded special cases; those are separate
+mechanisms, listed below for completeness, not aliases.)
 
 | Alias | Target | Classification |
 |-------|--------|----------------|
 | `slow` | `log:slow` | STABLE |
 | `why` | `debug:last` | STABLE |
 | `traces` | `trace:list` | STABLE |
-| `t` | `api:test` | STABLE |
-| `tink` | `tinker` | STABLE |
-| `make:docs` | `make:openapi --with-swagger` | STABLE |
-| `start` | `serve` | STABLE |
+
+Not aliases: shortcuts `t` → `api:test` and `tink` → `tinker` (resolved
+before aliases in `Console::run()`), and hardcoded special cases in
+`Console::run()` — `make:docs` → `make:openapi --with-swagger`,
+`open:postman` → `log:export --postman`, `start` → the start screen
+(`printStart()`).
 
 ---
 
@@ -407,8 +422,8 @@ G9 scope.
 | Classes | 224 | ~196 | ~20 | ~8 |
 | Interfaces | 9 | 9 | 0 | 0 |
 | Traits | 6 | 0 | 6 | 0 |
-| CLI Commands | 97 | 87 | 5 | 5 |
-| Aliases | 7 | 7 | 0 | 0 |
+| CLI Commands | 105 | 92 | 5 | 8 |
+| Aliases | 3 | 3 | 0 | 0 |
 | Env Variables | 71 | ~43 | ~28 | 0 |
 | Config Files | 9 | 9 | 0 | 0 |
 | Middleware | 8 | 8 | 0 | 0 |

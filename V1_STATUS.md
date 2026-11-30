@@ -73,7 +73,7 @@
 
 | Item | Status |
 |---|---|
-| **B5. Final production gate (Linux)** | ✅ **PASS** — 21,326 tests / 0 failures / exit 0 (CI-exact tooling: PHPUnit phar 11.5.55, phpstan 2.2.1, isolated Redis 6380) |
+| **B5. Final production gate (Linux)** | ✅ **PASS** — 22,940 tests / 42,808 assertions / 0 failures (verified gate, 30 Nov 2026; CI-exact tooling: PHPUnit phar 11.5.55, phpstan 2.2.1, isolated Redis 6380) |
 | **D1. RC dogfood** | ✅ **DONE** — fresh install ×3 (`create-project` ×2 + `siro new` ×1), apps #1 (CRUD+auth+queue) & #2 (Redis cache) working; **5 real engine bugs found & fixed** |
 | D1. Dogfood-driven fixes | ✅ `.env` inline comments, stale-PDO on DB reconfigure (root cause of MySQL flake), throttle masking errors, queue whitelist gap, `make:job` stub (`c5e13f7`, `f28e9c8`) |
 | **D2. RC stability clock** | ⏳ **running** — 0 P0 for 2 weeks / 0 P1 for 1 week, from merge 07 Sep |
@@ -114,7 +114,7 @@ After these: main is green for every code-quality gate. The only remaining red i
 |---|---|---|
 | 1 | Enable Dependency graph on GitHub | Pending — you (1 min) |
 | 2 | Verify Redis (stampede + queue) | ✅ PASS |
-| 3 | B5 `release:check` on Linux | ✅ PASS (21,326 tests) |
+| 3 | B5 `release:check` on Linux | ✅ PASS (22,940 tests / 42,808 assertions, 0 failures — verified gate, 30 Nov 2026) |
 | 4 | Phase D1 dogfood | ✅ DONE (5 bugs fixed) |
 | 5 | Release mechanics (delete stale tag → re-tag → merge PR #74) | ✅ DONE |
 | 6 | **Skeleton `sirosoft/api` v1.0.0** (bump `^1.0.0`, tag, Packagist, create-project verified) | ✅ DONE (PR #81) |
