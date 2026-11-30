@@ -190,21 +190,30 @@ storage/logs/
 
 The logger automatically redacts sensitive data using regex patterns. The following are caught:
 
-- **Headers:** `authorization`, `cookie`, `x-api-key`, `api-key`, `apikey`, `x-csrf-token`, `session-id`
-- **Body fields:** `password`, `passwd`, `token`, `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`, `credit_card`, `card_number`, `cvv`, `pin`, `ssn`, `passport`
-- **Query params:** `token`, `key`, `secret`, `api_key`, `apikey`, `code`
+- **Headers:** `authorization`, `cookie`, `x-api-key`, `api-key`, `apikey`, `x-csrf-token`, `session-id`, `session_id`, `sessionid`
+- **Body fields:** `password`, `passwd`, `pass`, `token`, `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `secretkey`, `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`, `credit_card`, `credit-card`, `card_number`, `cvv`, `pin`, `ssn`, `passport`, `session_id`, `sessionid`
+- **Query params:** `password`, `passwd`, `pass`, `token`, `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `secretkey`, `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`, `credit_card`, `credit-card`, `card_number`, `cvv`, `pin`, `ssn`, `passport`, `session_id`, `sessionid`, `code`
 - **Credit card numbers:** any 13-19 digit sequence → `[REDACTED-CARD]`
 - **JSON patterns:** all of the above matched inside JSON strings
-- **Key-value patterns:** `password=secret123`, `Authorization: Bearer xyz`, `api_key=xyz`, etc.
+- **Key-value patterns:** `password=secret123`, `Authorization: Bearer xyz`, `Authorization: Basic xyz`, `api_key=xyz`, etc.
 
 **Scope — redaction is per path, not blanket.** `debug()` and `security()`
 contexts are recursively redacted, and `error()` / `warning()` messages are
 pattern-redacted. `request()` / `slowRequest()` write the URL path as-is
-except that sensitive *query-string values* (same list as "Query params"
-above) are replaced with `[REDACTED]` — a secret embedded in a path
-*segment* (not a query value) is not redacted, so do not put secrets in URL
-paths. Free-text `Authorization: Bearer <token>` is redacted as one value
-(`Authorization: Bearer [REDACTED]`).
+except that sensitive *query-string values* (the "Query params" list above —
+the same list `trace()` uses for `query_params`) are replaced with
+`[REDACTED]`; the same redaction applies to `#fragment` key=value pairs and
+to `;`-separated params. A secret embedded in a path *segment* (not a
+key=value pair) is not redacted, so do not put secrets in URL paths.
+`request()` also sanitizes the client IP, trace ID and user agent. Free-text
+`Authorization: <scheme> <credentials>` is redacted as one value for any
+scheme (`Bearer`, `Basic`, `Digest`, … — `Authorization: Bearer [REDACTED]`),
+`Cookie: … session=…` values are redacted, and space-separated forms such as
+`secret <value>` or `password is <value>` are redacted when the value looks
+like a token (at least 8 characters with a digit, an uppercase letter or a
+symbol; plain lowercase prose such as "password is required" is left alone).
+Plural key names (`tokens`, `apiKeys`, `passwords`, `session_ids`) are
+recognised as their singular sensitive field.
 
 Field matching is token-based (split on `_`, `-` and camelCase boundaries), so a bare `key` field matches `api_key`, `apiKey` and `Api-Key` — but not lookalikes such as `monkey` or `keyboard`. Values under a sensitive key are redacted whatever their type (string, number, nested object).
 
