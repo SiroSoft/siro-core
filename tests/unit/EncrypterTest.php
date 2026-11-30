@@ -64,8 +64,11 @@ final class EncrypterTest extends TestCase
     public function testDecryptWithWrongKeyFails(): void
     {
         $this->expectException(\RuntimeException::class);
-        $encrypted = Encrypter::encrypt('secret', 'correct_key');
-        Encrypter::decrypt($encrypted, 'wrong_key');
+        // Keys must be >= 16 chars (post-v1.6.1 L14-4); use distinct
+        // valid-length keys so this still proves wrong-key decryption fails
+        // rather than tripping the short-key guard.
+        $encrypted = Encrypter::encrypt('secret', 'correct_key_16ch!!');
+        Encrypter::decrypt($encrypted, 'wrong_key_16_chars!');
     }
 
     public function testDecryptInvalidPayloadFails(): void

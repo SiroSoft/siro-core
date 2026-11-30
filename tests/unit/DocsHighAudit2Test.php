@@ -187,8 +187,8 @@ final class DocsHighAudit2Test extends TestCase
     }
 
     // =========================================================================
-    // D-03 — missing iat is rejected (code fix); exp == now stays accepted
-    // (documented leniency)
+    // D-03 — missing iat is rejected (code fix); exp == now is now REJECTED
+    // too (post-v1.6.1 backlog, audit #2 L10 — the old leniency is tightened)
     // =========================================================================
 
     public function testDecodeRejectsTokenWithMissingIat(): void
@@ -217,20 +217,24 @@ final class DocsHighAudit2Test extends TestCase
         JWT::decode($token);
     }
 
-    public function testDecodeStillAcceptsFrameworkIssuedTokenAndExpEqualsNow(): void
+    public function testDecodeRejectsExpEqualsNow(): void
     {
         $secret = 'd03_secret_32_chars_long_for_testing!!';
         $this->setJwtEnv($secret, '1');
         $claims = JWT::decode(JWT::encodeAccess(7, 1));
         $this->assertSame(7, $claims['sub']);
 
-        // Documented leniency: exp == now is accepted (only exp < now rejects).
+        // Post-v1.6.1 backlog (audit #2 L10): the old documented leniency
+        // (exp == now accepted, only exp < now rejected) is tightened —
+        // a token whose exp is exactly now is expired.
         $now = time();
         $token = self::craftToken(
             ['sub' => 7, 'ver' => 1, 'iat' => $now, 'exp' => $now, 'type' => 'access'],
             $secret
         );
-        $this->assertSame(7, JWT::decode($token)['sub']);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Token expired');
+        JWT::decode($token);
     }
 
     // =========================================================================

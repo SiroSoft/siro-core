@@ -177,9 +177,15 @@ final class JWT
      * must match it (e.g. JWT::TYPE_ACCESS); a refresh token presented
      * where an access token is required is rejected here, in one place,
      * instead of relying on every caller to re-check the claim.
+     * @param array{aud?: string, iss?: string} $options Optional claim
+     * enforcement. `aud`: when given, the token MUST carry an `aud` claim
+     * containing it (a token with no `aud` is rejected); when omitted, no
+     * audience check runs. `iss`: when given, the token's `iss` MUST equal
+     * it; when omitted, the `JWT_ISSUER` env var is used if set, and no
+     * issuer check runs when neither is configured.
      * @return array<string, mixed>
      */
-    public static function decode(string $token, ?string $expectedType = null): array
+    public static function decode(string $token, ?string $expectedType = null, array $options = []): array
     {
         $parts = explode('.', $token);
         if (count($parts) !== 3) {
@@ -210,15 +216,9 @@ final class JWT
             throw new RuntimeException('Unsupported token algorithm: ' . $configuredAlg);
         }
 
-        // Validate token type to prevent refresh token reuse as access token
-        $tokenType = is_string($payload['type'] ?? null) ? $payload['type'] : '';
-        if (!in_array($tokenType, [self::TYPE_ACCESS, self::TYPE_REFRESH], true)) {
-            throw new RuntimeException('Invalid token type.');
-        }
-        if ($expectedType !== null && $tokenType !== $expectedType) {
-            throw new RuntimeException('Invalid token type: expected ' . $expectedType . ' token.');
-        }
-
+        // Verify the signature BEFORE any claim check (audit #2 R1B N10):
+        // checking the token `type` first let an attacker distinguish a
+        // wrong-type token from a bad signature without a valid signature.
         $data = $headerB64 . '.' . $payloadB64;
         $valid = match ($configuredAlg) {
             self::ALG_RS256 => self::verifyRs256($data, $signature),
@@ -229,9 +229,18 @@ final class JWT
             throw new RuntimeException('Invalid token signature.');
         }
 
+        // Validate token type to prevent refresh token reuse as access token
+        $tokenType = is_string($payload['type'] ?? null) ? $payload['type'] : '';
+        if (!in_array($tokenType, [self::TYPE_ACCESS, self::TYPE_REFRESH], true)) {
+            throw new RuntimeException('Invalid token type.');
+        }
+        if ($expectedType !== null && $tokenType !== $expectedType) {
+            throw new RuntimeException('Invalid token type: expected ' . $expectedType . ' token.');
+        }
+
         $now = time();
         $exp = is_numeric($payload['exp'] ?? null) ? (int) $payload['exp'] : 0;
-        if ($exp <= 0 || $exp < $now) {
+        if ($exp <= 0 || $exp <= $now) {
             throw new RuntimeException('Token expired.');
         }
 
@@ -243,6 +252,42 @@ final class JWT
         $iat = (int) $iat;
         if ($iat > $now + 60) {
             throw new RuntimeException('Token issued in the future.');
+        }
+
+        // Issuer check (audit #2 L10): enforced only when an expected
+        // issuer is configured — per-call via $options['iss'], or via the
+        // JWT_ISSUER env var. No configuration means no check.
+        $expectedIssuer = null;
+        $optionIssuer = (string) ($options['iss'] ?? '');
+        if ($optionIssuer !== '') {
+            $expectedIssuer = $optionIssuer;
+        } else {
+            $envIssuer = Env::get('JWT_ISSUER', '');
+            if (is_string($envIssuer) && trim($envIssuer) !== '') {
+                $expectedIssuer = trim($envIssuer);
+            }
+        }
+        if ($expectedIssuer !== null) {
+            $tokenIssuer = $payload['iss'] ?? null;
+            if (!is_string($tokenIssuer) || $tokenIssuer !== $expectedIssuer) {
+                throw new RuntimeException('Invalid token issuer.');
+            }
+        }
+
+        // Audience check (audit #2 M21): enforced only when an expected
+        // audience is passed via $options['aud']. A token that carries no
+        // `aud` claim at all is rejected here — unlike validateAudience(),
+        // which (for its standalone callers) treats a missing claim as "no
+        // restriction". A caller that explicitly requires an audience must
+        // not silently accept a token that was never scoped to one.
+        $optionAudience = (string) ($options['aud'] ?? '');
+        if ($optionAudience !== '') {
+            if (!array_key_exists('aud', $payload) || $payload['aud'] === null) {
+                throw new RuntimeException('Invalid token audience: token carries no "aud" claim.');
+            }
+            if (!self::validateAudience($payload, $optionAudience)) {
+                throw new RuntimeException('Invalid token audience.');
+            }
         }
 
         $nbf = is_numeric($payload['nbf'] ?? null) ? (int) $payload['nbf'] : 0;
