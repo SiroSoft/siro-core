@@ -38,7 +38,14 @@ final class ValidatorMutationTest extends TestCase
 
     public function testPhoneRule(): void
     {
+        // The 'phone' rule is a custom rule: register it here instead of
+        // relying on another test file having registered it first.
+        // (Unknown rule names now throw; an unregistered 'phone' is one.)
+        Validator::extend('phone', function ($value) {
+            return preg_match('/^\+?[0-9]{10,15}$/', (string) $value) ? true : ':field is not a valid phone number';
+        });
         $this->assertIsArray(Validator::make(['p' => '+1-555-0123'], ['p' => 'phone']));
+        Validator::resetCustomizations();
     }
 
     public function testUrlRule(): void
