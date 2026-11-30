@@ -24,6 +24,25 @@ final class Env
     private static bool $loaded = false;
     private static string $cachedFile = '';
 
+    /**
+     * Keys present in the real server environment when the current load()
+     * started (M18). `.env` files never overwrite these. `null` outside a
+     * load() (parseEnvFile is only ever called from load()).
+     *
+     * @var array<int, string>|null
+     */
+    private static ?array $realEnvKeys = null;
+
+    /**
+     * Keys Env itself has written (via `.env` files or cache restore).
+     * These are never mistaken for "real env" on a later load(), so a
+     * reset() + reload with a different `.env` still takes the new values.
+     * Survives reset() deliberately — see snapshotRealEnvKeys().
+     *
+     * @var array<string, true>
+     */
+    private static array $managedKeys = [];
+
     private const SENSITIVE_KEYS = [
         'APP_KEY',
         'JWT_SECRET',
@@ -82,6 +101,14 @@ final class Env
             return;
         }
 
+        // M18: snapshot the real server environment BEFORE any .env file
+        // is parsed. Keys in this snapshot are never overwritten by .env
+        // files (see parseEnvFile()). Keys Env itself wrote during an
+        // earlier load() are excluded via $managedKeys, so the priority
+        // chain (later files override earlier ones) and reset()+reload
+        // keep working: only genuinely external keys are protected.
+        self::$realEnvKeys = self::snapshotRealEnvKeys();
+
         $baseDir = dirname($filePath);
         $appEnv = trim((string) self::get('APP_ENV', ''));
 
@@ -124,10 +151,15 @@ final class Env
                 if (is_array($cached)) {
                     foreach ($cached as $key => $value) {
                         $strKey = (string) $key;
+                        // M18: a cached value never overwrites real env.
+                        if (self::$realEnvKeys !== null && in_array($strKey, self::$realEnvKeys, true)) {
+                            continue;
+                        }
                         $strValue = is_scalar($value) ? (string) $value : '';
                         $_ENV[$strKey] = $strValue;
                         $_SERVER[$strKey] = $strValue;
                         putenv($strKey . '=' . $strValue);
+                        self::$managedKeys[$strKey] = true;
                     }
                     // Re-parse .env for sensitive keys excluded from cache
                     self::parseEnvFile($mainFile);
@@ -187,6 +219,15 @@ final class Env
                 continue;
             }
 
+            // M18: real server env wins — a .env file never overwrites a
+            // key that was already set in the real environment when
+            // load() started. Keys set by an earlier .env file in the
+            // same priority chain are NOT in $realEnvKeys, so later files
+            // still override earlier ones.
+            if (self::$realEnvKeys !== null && in_array($key, self::$realEnvKeys, true)) {
+                continue;
+            }
+
             // Strip inline comments: a '#' that starts the value or is preceded by
             // whitespace begins a comment, unless it appears inside quotes.
             // This keeps values like "pass#word" or "a#b" intact while supporting
@@ -238,19 +279,77 @@ final class Env
             $_ENV[$key] = $value;
             $_SERVER[$key] = $value;
             putenv(sprintf('%s=%s', $key, $value));
+            self::$managedKeys[$key] = true;
         }
     }
 
-    public static function cache(string $filePath): bool
+    /**
+     * Keys present in the real server environment right now, minus the
+     * keys Env itself wrote during an earlier load() ($managedKeys).
+     *
+     * `getenv()` (no argument) is the source of truth for the process
+     * environment: under CLI `$_ENV` is empty unless `variables_order`
+     * includes `E`, while `getenv()` always sees `putenv()` values.
+     * `$_ENV`/`$_SERVER` are merged in for SAPIs that populate them.
+     *
+     * @return array<int, string>
+     */
+    private static function snapshotRealEnvKeys(): array
     {
-        $cacheDir = dirname($filePath) . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'framework';
+        // getenv() with no argument returns the full environment array.
+        $keys = array_keys(getenv());
+        $keys = array_merge($keys, array_keys($_ENV), array_keys($_SERVER));
+        $keys = array_values(array_unique($keys));
+        return array_values(array_filter(
+            $keys,
+            static fn (string $key): bool => !isset(self::$managedKeys[$key])
+        ));
+    }
+
+    /**
+     * Write the env cache.
+     *
+     * NOTE (R3C-N8): `$envFilePath` is the `.env` FILE, not the cache
+     * file. The cache is written to `dirname($envFilePath)/storage/
+     * framework/env.php` — the same location `Env::load()` reads it
+     * from. Both callers (`EnvCacheCommand`, `OptimizeCommand`) pass the
+     * `.env` path and report "storage/framework/env.php"; writing to the
+     * argument itself would overwrite the project's `.env`, so the
+     * derived location is the contract, not an accident.
+     *
+     * Sensitive keys are never cached (L12): any key matching `*_URL`,
+     * `*PASSWORD*`, `*SECRET*`, `*TOKEN*` or `*KEY*` (plus the exact
+     * `SENSITIVE_KEYS` list) is excluded from the cache entirely — its
+     * value is re-read from `.env` on load. If `APP_KEY` is missing or
+     * shorter than 16 chars the cache is REFUSED (RuntimeException)
+     * instead of being written in plaintext.
+     */
+    public static function cache(string $envFilePath): bool
+    {
+        // The encryption key must be the one load() will use to decrypt:
+        // APP_KEY read from the .env file itself, falling back to the
+        // environment when the file has none.
+        $appKey = self::readKeyFromEnvFile($envFilePath, 'APP_KEY');
+        if ($appKey === '') {
+            $appKey = (string) self::get('APP_KEY', '');
+        }
+        if (strlen($appKey) < 16) {
+            throw new \RuntimeException('Refusing to write env cache: APP_KEY is missing or shorter than 16 chars. ' .
+                'Env cache integrity requires APP_KEY (min 16 chars) in .env.');
+        }
+        if (!class_exists(\Siro\Core\Encrypter::class)) {
+            throw new \RuntimeException('Refusing to write env cache: Encrypter is unavailable, ' .
+                'the cache cannot be encrypted.');
+        }
+
+        $cacheDir = dirname($envFilePath) . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'framework';
         if (!is_dir($cacheDir)) {
             mkdir($cacheDir, 0775, true);
         }
 
         $data = [];
         foreach ($_ENV as $key => $value) {
-            if (!in_array($key, self::SENSITIVE_KEYS, true)) {
+            if (!self::isSensitiveKey((string) $key)) {
                 $data[$key] = $value;
             }
         }
@@ -260,14 +359,33 @@ final class Env
             return false;
         }
 
-        $appKey = (string) self::get('APP_KEY', '');
-        if ($appKey !== '' && strlen($appKey) >= 16 && class_exists(\Siro\Core\Encrypter::class)) {
-            $payload = \Siro\Core\Encrypter::encrypt($payload, $appKey);
-        }
+        $payload = \Siro\Core\Encrypter::encrypt($payload, $appKey);
 
         $content = '<?php exit; ?>' . $payload . PHP_EOL;
         $cacheFile = $cacheDir . DIRECTORY_SEPARATOR . 'env.php';
         return file_put_contents($cacheFile, $content) !== false;
+    }
+
+    /**
+     * Whether a key must never be written to the (plaintext-readable) env
+     * cache (L12). Exact `SENSITIVE_KEYS` matches plus pattern matches:
+     * `*_URL`, `*PASSWORD*`, `*SECRET*`, `*TOKEN*`, `*KEY*`
+     * (case-insensitive — the old exact-match-only filter leaked
+     * `DATABASE_URL` and friends in plaintext).
+     */
+    private static function isSensitiveKey(string $key): bool
+    {
+        if (in_array($key, self::SENSITIVE_KEYS, true)) {
+            return true;
+        }
+        $upper = strtoupper($key);
+        if (str_ends_with($upper, '_URL')) {
+            return true;
+        }
+        return str_contains($upper, 'PASSWORD')
+            || str_contains($upper, 'SECRET')
+            || str_contains($upper, 'TOKEN')
+            || str_contains($upper, 'KEY');
     }
 
     public static function clearCache(string $basePath): void
@@ -283,6 +401,9 @@ final class Env
     {
         self::$loaded = false;
         self::$cachedFile = '';
+        self::$realEnvKeys = null;
+        // $managedKeys deliberately survives reset(): keys Env wrote during
+        // an earlier load() must not be mistaken for real env on reload.
     }
 
     public static function isLoaded(): bool
