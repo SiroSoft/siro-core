@@ -1597,6 +1597,18 @@ class QueryBuilder
         bool $hasExplicitValue
     ): self {
         [$operator, $resolvedValue] = $this->resolveOperatorAndValue($operatorOrValue, $value, $hasExplicitValue);
+
+        // Mirror of the L14-1 where() guard: an array bound as a scalar was
+        // stringified to "Array" by PDO, returned [] with a PHP warning and
+        // no error. There is no silent expansion to an IN list: the caller
+        // must say what they mean.
+        if (is_array($resolvedValue)) {
+            throw new \InvalidArgumentException(
+                "having() does not accept an array value for '{$column}': " .
+                "use havingRaw('{$column} ...', [...]) instead."
+            );
+        }
+
         $param = 'h_' . $this->havingCounter;
         $this->havingCounter++;
 
