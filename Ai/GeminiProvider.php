@@ -101,7 +101,7 @@ final class GeminiProvider extends AbstractProvider
             $payload['tools'] = [['functionDeclarations' => $this->translateTools($tools)]];
         }
 
-        $url = $this->baseUrl . '/' . self::API_VERSION . '/models/' . $this->model . ':generateContent';
+        $url = $this->baseUrl . '/' . self::API_VERSION . '/models/' . rawurlencode($this->model) . ':generateContent';
         $response = $this->request('POST', $url, $payload, $this->headers());
         $data = $this->requireOk($response, 'chat');
 
@@ -234,7 +234,9 @@ final class GeminiProvider extends AbstractProvider
 
     /**
      * Map one Gemini `functionCall` part to the normalized shape.
-     * Gemini carries no per-call id, so `id` is the tool name.
+     * Gemini carries no per-call id, so a unique id is generated
+     * (R3B-N12): using the tool name as the id makes two calls to the
+     * same tool in one round collide.
      *
      * @param array<mixed, mixed> $call
      * @return array{id: string, name: string, arguments: array<string, mixed>}
@@ -249,8 +251,13 @@ final class GeminiProvider extends AbstractProvider
         if (!is_array($args)) {
             throw new AiException("gemini: functionCall args for tool '{$name}' must be an object.");
         }
+        // A JSON list is not a tool-arguments object (M5). An empty
+        // list ([]) is the empty object, as elsewhere.
+        if (array_is_list($args) && $args !== []) {
+            throw new AiException("gemini: functionCall args for tool '{$name}' must be an object, got a list.");
+        }
         /** @var array<string, mixed> $args */
-        return ['id' => $name, 'name' => $name, 'arguments' => $args];
+        return ['id' => ToolCallId::generate(), 'name' => $name, 'arguments' => $args];
     }
 
     /**
@@ -268,12 +275,18 @@ final class GeminiProvider extends AbstractProvider
         $requests = [];
         foreach ($texts as $text) {
             $requests[] = [
-                'model' => 'models/' . $this->model,
+                // The per-request model is a resource name in the JSON
+                // body, not a URL segment: the chat/embedding model
+                // (M28) goes here verbatim, while the URL below encodes
+                // it. (For :batchEmbedContents the model in the URL and
+                // in each request must match.)
+                'model' => 'models/' . $this->embeddingModel(),
                 'content' => ['parts' => [['text' => $text]]],
             ];
         }
 
-        $url = $this->baseUrl . '/' . self::API_VERSION . '/models/' . $this->model . ':batchEmbedContents';
+        $url = $this->baseUrl . '/' . self::API_VERSION . '/models/'
+            . rawurlencode($this->embeddingModel()) . ':batchEmbedContents';
         $response = $this->request('POST', $url, ['requests' => $requests], $this->headers());
         $data = $this->requireOk($response, 'embeddings');
 
@@ -289,17 +302,37 @@ final class GeminiProvider extends AbstractProvider
             }
             /** @var list<float> $vector */
             $vector = array_map(
-                static fn (mixed $value): float => is_numeric($value) ? (float) $value : 0.0,
+                static fn (mixed $value): float => is_numeric($value)
+                    ? (float) $value
+                    : throw new AiException('gemini: embeddings response contains a non-numeric value.'),
                 $row['values']
             );
             $vectors[] = $vector;
         }
         $this->requireEmbeddingCount($vectors, count($texts));
 
+        // The BatchEmbedContents API DOES return usage:
+        // `usageMetadata.promptTokenCount` (vendor docs; the Go SDK
+        // models the same field). There are no completion tokens for
+        // embeddings, so completion stays 0 — honestly, not
+        // fabricated. When the API omits usageMetadata (older
+        // responses), all three stay 0.
+        $usageMeta = $data['usageMetadata'] ?? [];
+        $promptTokens = is_array($usageMeta) && is_numeric($usageMeta['promptTokenCount'] ?? null)
+            ? (int) $usageMeta['promptTokenCount']
+            : 0;
+        $totalTokens = is_array($usageMeta) && is_numeric($usageMeta['totalTokenCount'] ?? null)
+            ? (int) $usageMeta['totalTokenCount']
+            : $promptTokens;
+
         return [
             'embeddings' => $vectors,
-            'model' => $this->model,
-            'usage' => ['prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0],
+            'model' => $this->embeddingModel(),
+            'usage' => $this->normalizeUsage([
+                'prompt_tokens' => $promptTokens,
+                'completion_tokens' => 0,
+                'total_tokens' => $totalTokens,
+            ]),
         ];
     }
 

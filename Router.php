@@ -237,6 +237,84 @@ final class Router
         return $this->matcher->export();
     }
 
+    /**
+     * Export the where() constraints, keyed by "METHOD:/path".
+     *
+     * @return array<string, array<string, string>>
+     */
+    public function exportWhereConstraints(): array
+    {
+        return $this->whereConstraints;
+    }
+
+    /**
+     * Import routes previously produced by exportRoutes() into this router.
+     *
+     * Merge, not overwrite: a route already present on this router (same
+     * method + path) is kept as-is, so importing the same export twice —
+     * or migrating routes onto a router that already defines the path —
+     * never duplicates a route. Where constraints merge the same way: an
+     * existing constraint for a route wins over an imported one.
+     *
+     * Used by Route::setRouter() to MOVE pre-boot routes from the previous
+     * router onto the new one (post-v1.6.1 H8).
+     *
+     * @param array{static:array<string, array<string, array{path:string, handler:string,
+     *     handler_raw:callable|array{0:class-string, 1:string}|string,
+     *     middleware:array<int, callable|string>, cache_ttl:int}>>,
+     *     dynamic:array<string, array<int, array{path:string, segments:array<int, string>,
+     *     handler:string, handler_raw:callable|array{0:class-string, 1:string}|string,
+     *     middleware:array<int, callable|string>, cache_ttl:int}>>} $exported
+     * @param array<string, array<string, string>> $whereConstraints
+     */
+    public function importRoutes(array $exported, array $whereConstraints = []): void
+    {
+        foreach ($exported['static'] as $method => $paths) {
+            foreach ($paths as $path => $route) {
+                if (isset($this->staticRoutes[$method][$path])) {
+                    continue;
+                }
+                $this->staticRoutes[$method][$path] = [
+                    'path' => $route['path'],
+                    'handler' => $route['handler_raw'],
+                    'middleware' => $route['middleware'],
+                    'cache_ttl' => $route['cache_ttl'],
+                ];
+            }
+        }
+
+        foreach ($exported['dynamic'] as $method => $routeList) {
+            foreach ($routeList as $route) {
+                $exists = false;
+                foreach ($this->dynamicRoutes[$method] ?? [] as $existing) {
+                    if ($existing['path'] === $route['path']) {
+                        $exists = true;
+                        break;
+                    }
+                }
+                if ($exists) {
+                    continue;
+                }
+                $this->dynamicRoutes[$method][] = [
+                    'path' => $route['path'],
+                    'segments' => $route['segments'],
+                    'handler' => $route['handler_raw'],
+                    'middleware' => $route['middleware'],
+                    'cache_ttl' => $route['cache_ttl'],
+                ];
+            }
+        }
+
+        foreach ($whereConstraints as $key => $constraints) {
+            if (!isset($this->whereConstraints[$key])) {
+                $this->whereConstraints[$key] = $constraints;
+            }
+        }
+
+        $this->matcherDirty = true;
+        $this->rebuildMatcher();
+    }
+
     public function loadFromCache(string $cacheFile): bool
     {
         if (!is_file($cacheFile)) {

@@ -44,13 +44,6 @@ final class McpClient
 
     public const CLIENT_VERSION = '1.6.0';
 
-    /**
-     * Http's own default timeout (seconds). Http::timeout() is a
-     * setter-only global with no getter, so callers that temporarily
-     * change it can only restore this framework default afterwards.
-     */
-    private const HTTP_DEFAULT_TIMEOUT = 30;
-
     private int $nextId = 1;
 
     /** @var array<string, string> */
@@ -199,6 +192,21 @@ final class McpClient
             'params' => $params,
         ]);
         $data = $this->requireOk($response, $method);
+        // JSON-RPC 2.0 response validation (M9): a response that is
+        // not `jsonrpc: "2.0"`, or whose `id` does not match the
+        // request, is not an answer to this call — accept it and a
+        // stale/misrouted reply (or a confused-deputy server) would
+        // be treated as success.
+        if (($data['jsonrpc'] ?? null) !== '2.0') {
+            throw new AiException(
+                'MCP ' . $method . ' failed: response has invalid or missing jsonrpc version.'
+            );
+        }
+        if (($data['id'] ?? null) !== $id) {
+            throw new AiException(
+                'MCP ' . $method . ' failed: response id does not match the request id.'
+            );
+        }
         $error = $data['error'] ?? null;
         if (is_array($error)) {
             $message = is_string($error['message'] ?? null) && $error['message'] !== '' ?
@@ -211,6 +219,24 @@ final class McpClient
         $result = $data['result'] ?? null;
         if (!is_array($result)) {
             throw new AiException('MCP ' . $method . ' failed: response has no result object.');
+        }
+        // A tool result with isError:true is a failed tool call, not
+        // a success — surface the tool's own message when present.
+        if (($result['isError'] ?? null) === true) {
+            $detail = '';
+            $content = $result['content'] ?? null;
+            if (is_array($content)) {
+                foreach ($content as $part) {
+                    if (is_array($part) && isset($part['text']) && is_string($part['text']) && $part['text'] !== '') {
+                        $detail = $part['text'];
+                        break;
+                    }
+                }
+            }
+            throw new AiException(
+                'MCP ' . $method . ' failed: tool reported an error'
+                . ($detail !== '' ? ': ' . $detail : '.')
+            );
         }
         /** @var array<string, mixed> $result */
         return $result;
@@ -242,19 +268,15 @@ final class McpClient
             return ($this->transport)('POST', $this->baseUrl, $payload, $headers);
         }
 
-        // Http::timeout() sets a process-global default: only touch it
-        // when this client's timeout differs from Http's own default,
-        // and restore that default afterwards (try/finally).
-        $restoreTimeout = $this->timeout !== self::HTTP_DEFAULT_TIMEOUT;
-        if ($restoreTimeout) {
-            Http::timeout($this->timeout);
-        }
+        // Http::timeout() sets a process-global default: save the
+        // previous value and restore it in finally (M7) instead of
+        // restoring a hardcoded default.
+        $previousTimeout = Http::getTimeout();
+        Http::timeout($this->timeout);
         try {
             return Http::post($this->baseUrl, $payload, $headers);
         } finally {
-            if ($restoreTimeout) {
-                Http::timeout(self::HTTP_DEFAULT_TIMEOUT);
-            }
+            Http::timeout($previousTimeout);
         }
     }
 

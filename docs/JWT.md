@@ -101,15 +101,14 @@ try {
 2. Base64url-decode and JSON-parse header+payload
 3. **Algorithm pinning** — always uses server-configured algorithm, ignores token's `alg` header
 4. Signature verification (HS256 or RS256)
-5. Expiration check
+4a. Token `type` check (runs after signature verification, so a wrong-type token with a bad signature reports an invalid signature, not an invalid type)
+5. Expiration check (`exp <= now` is expired)
 6. Issued-at check (rejects a missing or invalid `iat`, and `iat > now + 60s`)
 7. `sub` (user ID) validation
 8. `ver` (token version) validation
 9. JTI blacklist check
 
-Two leniencies to know: a token whose `exp` is exactly `now` is still
-accepted (expiry rejects only `exp < now`), and `iss` is set on encode
-(`APP_URL`, or `siro-api`) but is never checked on decode.
+A token whose `exp` is exactly `now` is expired (expiry rejects `exp <= now`). `iss` is set on encode (`APP_URL`, or `siro-api`) and is validated on decode only when an expected issuer is configured — per call via `JWT::decode($token, null, ['iss' => '…'])` or via the `JWT_ISSUER` env var; with neither configured, no issuer check runs.
 
 ---
 
@@ -204,6 +203,10 @@ if (!JWT::validateAudience($claims, 'https://api.example.com')) {
 
 // If token has no 'aud' claim, validateAudience() returns true (opt-in)
 // If 'aud' is an array, it checks in_array($expected, $aud)
+
+// Or enforce the audience inside decode() (opt-in): the token must carry
+// an 'aud' claim containing the expected value, otherwise decode() throws.
+$claims = JWT::decode($token, null, ['aud' => 'https://api.example.com']);
 ```
 
 ---
@@ -252,7 +255,7 @@ try {
         'Invalid token structure.'        => // Malformed (not 3 segments)
         'Invalid token payload.'          => // Bad JSON in header/payload
         'Invalid token signature.'        => // Tampered or wrong secret
-        'Token expired.'                  => // exp < now
+        'Token expired.'                  => // exp <= now
         'Token issued in the future.'     => // iat > now + 60
         'JWT token missing required "sub" claim...' => // Missing user ID
         'JWT token missing required "ver" claim...' => // Missing version

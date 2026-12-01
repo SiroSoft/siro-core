@@ -634,11 +634,13 @@ final class AuthFixesTest extends TestCase
 
     public function testKdfWithMinimalInput(): void
     {
-        $keys = $this->getEncrypterKeys('a');
-
-        $this->assertSame(32, strlen($keys['enc']));
-        $this->assertSame(32, strlen($keys['auth']));
-        $this->assertNotSame($keys['enc'], $keys['auth']);
+        // Post-v1.6.1 backlog (audit #2 L14-4): a 1-character key was
+        // previously accepted and derived into 32-byte keys — ~8 bits of
+        // entropy behind a KDF that adds none. Encrypter::key() now throws
+        // for keys shorter than 16 characters.
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('too short');
+        $this->getEncrypterKeys('a');
     }
 
     public function testKdfEncryptedDataDecryptsWithSameKey(): void

@@ -50,8 +50,10 @@ final class Schedule
             // another process already holds the mutex. There is deliberately
             // no separate isLocked() check before it — that
             // check-then-mark gap let two simultaneous runs both execute
-            // (audit M17). The mutex is not released after the run
-            // (audit N3 follow-up); it lives for the configured TTL.
+            // (audit M17). The mutex is released in `finally` after the
+            // task runs (audit N3): withoutOverlapping() is de-overlap,
+            // not a throttle — the TTL only remains as a crash safety net
+            // for a process that dies mid-run without releasing.
             if (!$task->markRun($now)) {
                 continue;
             }
@@ -67,6 +69,8 @@ final class Schedule
                 }
             } catch (\Throwable $e) {
                 Logger::error($e);
+            } finally {
+                $task->unlock();
             }
         }
     }

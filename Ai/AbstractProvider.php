@@ -21,13 +21,6 @@ use Siro\Core\HttpResponse;
  */
 abstract class AbstractProvider implements LlmProvider
 {
-    /**
-     * Http's own default timeout (seconds). Http::timeout() is a
-     * setter-only global with no getter, so callers that temporarily
-     * change it can only restore this framework default afterwards.
-     */
-    private const HTTP_DEFAULT_TIMEOUT = 30;
-
     /** @var (callable(string, string, array<string, mixed>, array<string, string>): HttpResponse)|null */
     protected mixed $transport;
 
@@ -35,6 +28,9 @@ abstract class AbstractProvider implements LlmProvider
 
     /**
      * @param (callable(string, string, array<string, mixed>, array<string, string>): HttpResponse)|null $transport
+     * @param string|null $embeddingModelName Model used for embeddings()
+     *   (M28): when set it overrides the chat model for embedding
+     *   calls only; null means "use the chat model".
      */
     public function __construct(
         protected string $baseUrl,
@@ -42,6 +38,7 @@ abstract class AbstractProvider implements LlmProvider
         protected string $model,
         protected int $timeout = 30,
         ?callable $transport = null,
+        protected ?string $embeddingModelName = null,
     ) {
         $this->baseUrl = rtrim($baseUrl, '/');
         $this->transport = $transport;
@@ -50,6 +47,17 @@ abstract class AbstractProvider implements LlmProvider
     public function lastError(): ?string
     {
         return $this->error;
+    }
+
+    /**
+     * The model embeddings() posts: the configured embedding model
+     * when one was given, otherwise the chat model (M28 fallback).
+     */
+    protected function embeddingModel(): string
+    {
+        return $this->embeddingModelName !== null && $this->embeddingModelName !== ''
+            ? $this->embeddingModelName
+            : $this->model;
     }
 
     /**
@@ -68,15 +76,13 @@ abstract class AbstractProvider implements LlmProvider
             return ($this->transport)($method, $url, $payload, $headers);
         }
 
-        // Per-provider timeout via the shared Http client. Http::timeout()
-        // sets a process-global default, so only touch it when this
-        // provider's timeout differs from Http's own default, and restore
-        // that default afterwards (try/finally) so later callers are not
-        // affected by this provider's setting.
-        $restoreTimeout = $this->timeout !== self::HTTP_DEFAULT_TIMEOUT;
-        if ($restoreTimeout) {
-            Http::timeout($this->timeout);
-        }
+        // Per-provider timeout via the shared Http client. Http's timeout
+        // is process-global: save the previous value and restore it in
+        // finally (M7) so this provider's timeout never leaks into later
+        // callers — restoring Http::getTimeout() is exact, where the old
+        // hardcoded restore-to-30 clobbered a caller's own setting.
+        $previousTimeout = Http::getTimeout();
+        Http::timeout($this->timeout);
 
         try {
             if ($method === 'GET') {
@@ -86,9 +92,7 @@ abstract class AbstractProvider implements LlmProvider
             $headers['Content-Type'] = 'application/json';
             return Http::post($url, $payload, $headers);
         } finally {
-            if ($restoreTimeout) {
-                Http::timeout(self::HTTP_DEFAULT_TIMEOUT);
-            }
+            Http::timeout($previousTimeout);
         }
     }
 

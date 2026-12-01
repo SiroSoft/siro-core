@@ -32,7 +32,7 @@ JWT is the primary authentication mechanism. SiroPHP enforces strict token valid
 - **Algorithm pinning**: The server-configured `JWT_ALGORITHM` (HS256 or RS256) is always used for verification. The `alg` header in the token itself is never trusted. This prevents alg confusion attacks.
 - **Key rotation**: `JWT::rotateKey()` increments `JWT_KEY_VERSION`, switches `JWT_SECRET` to the new secret in-process (`$_ENV`/`$_SERVER`/`putenv`), and records the old secret as `JWT_PREVIOUS_SECRET` so tokens signed with it stay valid during the rotation window. The `.env` file is updated only when an `$envPath` is passed, and the previous secret is **not** persisted there — for grace across processes, set `JWT_PREVIOUS_SECRET` in the environment. The previous secret is only trusted if it passes the same strength rules as `JWT::secret()` (≥ 32 characters, no placeholder) — a short or placeholder previous secret is ignored. (`rotateKey()` validates the new secret with the same rule before mutating any state; a weak new secret throws and the version is not bumped.)
 - **JTI blacklist**: Each token carries a unique `jti` (JWT ID). Revoked tokens are stored in `jti_blacklist:*` cache entries and checked at decode time via `JWT::isJtiBlacklisted()`.
-- **Claim validation**: Requires `sub` (user ID), `ver` (token version), `iat`, `exp`, and `type`. Tokens with missing claims are rejected — including a token with no (or an invalid) `iat`. Two leniencies to know: a token whose `exp` is exactly `now` is still accepted (expiry rejects only `exp < now`), and `iss` is set on encode (`APP_URL`, or `siro-api`) but is never checked on decode.
+- **Claim validation**: Requires `sub` (user ID), `ver` (token version), `iat`, `exp`, and `type`. Tokens with missing claims are rejected — including a token with no (or an invalid) `iat`. A token whose `exp` is exactly `now` is expired (expiry rejects `exp <= now`). `iss` is set on encode (`APP_URL`, or `siro-api`) and is validated on decode only when an expected issuer is configured — per call via `JWT::decode($token, null, ['iss' => '…'])` or via the `JWT_ISSUER` env var; with neither configured, no issuer check runs.
 - **Secret strength**: `JWT::secret()` enforces a minimum 32-character secret and rejects placeholder values.
 
 ```php
@@ -139,24 +139,72 @@ fetch('/api/data', {
 });
 ```
 
-### No stateless (double-submit-cookie) fallback
+### Stateless (double-submit-cookie) fallback
 
-There is **no working stateless fallback**. `CsrfMiddleware` validates the
-per-session token only; it does not validate `Origin`/`Referer`, and no code
-in the framework ever sets a `csrf_token` cookie, so a double-submit-cookie
-comparison cannot succeed. If the session cannot be started, state-changing
-requests are rejected with HTTP 419. Stateless (Bearer/API-key) APIs do not
-need CSRF protection — the cookie-based session is what CSRF targets — so do
-not rely on this middleware for them.
+When the session cannot be started, `CsrfMiddleware` falls back to a
+double-submit-cookie check (`CsrfMiddleware::handleStatelessFallback()`):
+if no usable `csrf_token` cookie exists, the middleware issues one and
+rejects the request with HTTP 419, so the client can retry with the token
+echoed in the `X-CSRF-TOKEN` (or `X-XSRF-TOKEN`) header; otherwise the
+cookie and header are compared with `hash_equals()`. The cookie is
+deliberately not `HttpOnly` (JavaScript must read it to echo it) and its
+`Secure` flag follows the request scheme, like the session cookie. It does
+not validate `Origin`/`Referer`. Stateless (Bearer/API-key) APIs do not
+need CSRF protection — the cookie-based session is what CSRF targets — so
+do not rely on this middleware for them.
 
-Only the session-token strategy exists, and a missing or mismatched
-session token returns HTTP 419. There is no second strategy: the
-unreachable fallback branch in `CsrfMiddleware` (run only when the
-session cannot be started) compares a `csrf_token` cookie the
-framework never sets, so it cannot succeed in practice — and if it
-ever did run, it would accept any request whose cookie and header the
-caller set to the same value, since it only checks that the two match.
-Do not rely on it; treat it as dead code.
+## Session Cookie
+
+The session cookie (`siro_session`) is set by `Session` on `start()`,
+`save()`, and `regenerate()` with `HttpOnly` and `SameSite=Strict`, a
+24-hour lifetime, and path `/`.
+
+**`Secure` is scheme-based.** The cookie carries the `Secure` attribute
+only when the current request is HTTPS — detected from `$_SERVER['HTTPS']`,
+port 443, or `X-Forwarded-Proto: https` (for apps behind a TLS-terminating
+proxy). Over plain HTTP the cookie is set without `Secure`, so sessions
+work on the framework's own plain-HTTP dev server (`php siro serve`) and
+on local development; in production behind HTTPS the cookie is never sent
+over a cleartext connection.
+
+> **Behaviour change (post-v1.6.1 fix round, auth lane R1C-N1).** In v1.6.1
+> the cookie was `Secure` unconditionally, so sessions never persisted over
+> plain HTTP at all — including the framework's own dev server. From the
+> fix round onward the rule above applies. If you relied on the old
+> unconditional-`Secure` behaviour, serve your app over HTTPS (the
+> recommended setup) — there is no config flag to force `Secure` on
+> plain-HTTP requests.
+
+---
+
+## Outbound HTTP & Proxy Environment
+
+`Http` is curl-based, and curl honours the ambient proxy environment
+variables (`http_proxy`, `https_proxy`, `no_proxy` / `NO_PROXY`) unless a
+request disables the proxy. **The framework disables the ambient proxy
+by default** — `Http` sends no `CURLOPT_PROXY` / `CURLOPT_NOPROXY` of
+its own and explicitly ignores the ambient proxy variables, so outbound
+requests go direct and the SSRF validation in `Http::validateUrl()`
+holds for the connection that is actually made.
+
+- To route outbound `Http` requests through a proxy, opt in explicitly
+  with `Http::proxy(...)` (see `docs/HTTP.md`). The proxy then resolves
+  the hostname and receives the full absolute URL; the SSRF validation
+  runs on the hostname as the framework resolves it, so it does not
+  describe what the proxy connects to.
+- When a proxy is in use, loopback/private hosts that must stay direct
+  should be covered by `no_proxy` (e.g.
+  `no_proxy=localhost,127.0.0.1`).
+
+The S3 transport (`Storage` with the S3 driver) does **not** use curl — it
+issues requests through PHP's `http` stream wrapper, which does not read
+proxy environment variables. Proxy handling for S3 is therefore "no proxy"
+unless the stream context is given one explicitly.
+
+> **Behaviour change (post-v1.6.1 fix round, http lane R1A-N1).** In
+> v1.6.1 `Http` honoured the ambient proxy environment variables by
+> default. It no longer does — explicit `Http::proxy()` opt-in is
+> required.
 
 ---
 

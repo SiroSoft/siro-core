@@ -1,5 +1,86 @@
 # Changelog — siro-core
 
+## Unreleased
+
+### Fixed
+- Http SSRF validation now resolves AAAA records and blocks link-local IPv6 (`fe80::/10`), the IPv6 unspecified address (`::/128`), and IPv4/IPv6 multicast ranges.
+- Cross-origin redirects no longer leak credential headers (`Authorization`, `Cookie`, `X-Api-Key`, `Proxy-Authorization`) on any origin change (scheme, host, or port); userinfo in redirect `Location`s is stripped.
+- `Http::verify()` no longer latches on the first call; every call applies (added `Http::isSslVerificationEnabled()`).
+- `Http::timeout()` now has a `Http::getTimeout()` getter; Ai providers, the MCP client, the file-search store and `WebhookDeliveryJob` restore the previous timeout instead of a hardcoded 30 (the webhook job now restores even on failure).
+- `RuntimeManager::download()` validates every URL (including redirect hops) with the shared SSRF validator, follows at most 5 redirects with no https downgrade, pins DNS, ignores ambient proxies, and supports an optional SHA-256 check.
+- Http pins the validated address with `CURLOPT_RESOLVE`, closing the DNS-rebinding window between validation and connect.
+- `Http::get()` and `Http::stream()` now agree on multi-`Location` responses (last `Location` wins, matching curl).
+- `Storage::s3Exists()` now sends its computed `Authorization` header; S3 methods gained timeouts, a response-size limit, SSRF validation, and no redirect following; S3 object URLs encode path segments.
+- SVG files can no longer be uploaded (removed from the upload allowlist; stored-XSS vector).
+- `WebhookTestCommand`'s private-URL hint now uses the shared Http validator (CGNAT, Alicloud metadata IP, IPv6 private ranges, and encoded literals are now detected).
+- Agent now generates a unique tool-call id (`call_…`) when the provider omits one or sends an empty id, so two calls in one round can no longer collide.
+- Agent and all three providers now reject list-form tool arguments (`[1,2,3]`) instead of executing them; only a JSON object (or empty `[]`) is accepted.
+- MCP client now validates the JSON-RPC response envelope (`jsonrpc` must be `"2.0"`, id must match the request) and treats `result.isError:true` as a failed tool call.
+- SSE `event: error` is now surfaced as an `AiException` instead of being swallowed as an empty reply, and `streamAsk()` returns the real streamed token usage when the vendor sends it.
+- `StructuredOutput` now enforces `required` even without a `type: object` gate, enforces `additionalProperties:false`, and truncates embedded offending values in error messages to 200 characters.
+- Agent `run()` now reports `truncated:true` when `maxRounds` is hit with a tool round still pending, and a throwing tool or approver becomes a tool error result instead of aborting the run.
+- Anthropic provider now merges multiple system messages instead of keeping only the last; Gemini model names are URL-encoded in request URLs; non-numeric embedding values now throw instead of silently becoming `0.0`; Gemini `embeddings()` now reports `usageMetadata.promptTokenCount` instead of always returning zeros.
+- `ChatSession` `ask()`/`streamAsk()` no longer append the user message before the provider call, so a failed call or retry can no longer duplicate it.
+- Providers no longer manufacture empty-string tool-call ids (`""`), and Gemini no longer uses the tool name as the id.
+- Agent tool executed/blocked/error events are now written to the redacted JSONL audit trail (`Audit::log()`) in addition to the security logger.
+- `ai:test-connection` now works in a fresh app with only `AI_BASE_URL`/`AI_API_KEY`/`AI_MODEL` (or the per-vendor `AI_ANTHROPIC_*`/`AI_GEMINI_*` vars) set — `ProviderFactory` falls back to the environment when `config/ai.php` has no entry for the provider.
+- `Validator` `integer` rule no longer accepts booleans (`true` passed as `1`) or floats such as `1.0`; only real integers and integer-like strings pass.
+- `Validator` `required` rule no longer passes empty arrays (`[]` now fails; `false` and `0` still pass).
+- `Validator` leaf wildcard rules (`tags.*`) are no longer silently ignored; every element is now validated, and a non-array base fails.
+- `Validator` nested wildcard rules (`items.*.product_id`) no longer silently skip non-array items; they now fail validation on `items.N`.
+- `Validator` `required_if` strict comparison no longer misses JSON-decoded numbers (`required_if:flag,1` now also fires for int `1` and float `1.0`).
+- `Validator` `image` rule is no longer silently ignored; it now requires a valid uploaded image file (`UploadedFile::isImage()`, extension cross-checked against MIME type).
+- `Validator` no longer silently ignores unknown rule names; an unknown rule now throws `InvalidArgumentException` (empty rule segments from a trailing `|` are still ignored).
+- `Validator` `regex` rule no longer emits a raw PHP warning on uncompilable patterns; it is now a validation failure.
+- `Validator` `date` rule no longer accepts relative strings (`tomorrow`), bare timestamps, or impossible dates (`2026-02-30`); only real `Y-m-d` / `Y-m-d H:i:s` dates pass.
+- `Validator` `min`/`max` handling of numeric strings and booleans is now consistent; numeric strings compare numerically and booleans always fail.
+- `Validator` `array`, `string`, and `boolean` rules are no longer silently ignored; they are now enforced (`boolean` accepts `true`/`false`, `1`/`0`, `'1'`/`'0'`/`'true'`/`'false'` only).
+- Queue: job timeouts are now actually enforced — with the pcntl extension available, an over-running job is interrupted by SIGALRM when its timeout expires (previously the deadline was only checked before the job started and `set_time_limit()` was skipped because CLI `max_execution_time` is 0, so the timeout was never enforced). Without pcntl, the deadline is checked after the job and an overrun is logged as a warning instead.
+- Queue: JSON-array payloads (e.g. `[1,2,3]`) are now dead-lettered immediately — on the Redis driver (dead-letter list `siro:queue:{queue}:dead` + `failed_jobs` row) and on the database driver (job row deleted + `failed_jobs` row) — instead of being retried until max attempts. A job payload must be a JSON object; an array is malformed. Empty `[]` job data still runs normally.
+- `JWT::decode()` now accepts an optional `['aud' => '…']` option and enforces the audience only when passed; a token without an `aud` claim is rejected when an audience is required.
+- JWT tokens whose `exp` is exactly `now` are now rejected as expired (`exp <= now`); the issuer (`iss`) is validated on decode only when an expected issuer is configured, via the `JWT::decode()` `iss` option or the `JWT_ISSUER` env var.
+- `JWT::decode()` now verifies the token signature before checking the token `type`, closing the wrong-type-vs-bad-signature oracle.
+- `Encrypter` now rejects encryption keys shorter than 16 characters.
+- The CSRF stateless branch is now a working double-submit-cookie fallback — when no `csrf_token` cookie exists one is issued and the request is rejected with 419 so the client can retry; cookie and `X-CSRF-TOKEN`/`X-XSRF-TOKEN` header are compared with `hash_equals()`.
+- Model `array` and `object` casts now JSON-encode on write and round-trip on read; previously an array was stored as the literal string `"Array"` and an object fatalled on save.
+- The env cache never stores sensitive keys — keys matching `*_URL`, `*PASSWORD*`, `*SECRET*`, `*TOKEN*` or `*KEY*` are excluded and re-read from `.env` on load; `Env::cache()` now refuses (throws) when `APP_KEY` is shorter than 16 chars instead of writing a plaintext cache.
+- CLI commands no longer surface uncaught Throwables as raw PHP fatals with stack traces and absolute paths; Console now prints a clean one-line error and exits 1.
+- `db` now resolves `.env` against the application base path instead of the process working directory.
+- `doctor` no longer fails a fresh app over missing `error.log`/`slow.log`; missing optional log files are warnings.
+- `log:stats` and `log:tail` now read the structured request traces in `storage/logs/traces/`, the same source as `log:top`, `log:export`, `trace:list`, `debug:last` and `replay`.
+- `make:crud` exits 0 when the migration and routes were written and only already-existing files were skipped; it now creates `routes/` when missing and reports an unwritable `routes/api.php` instead of printing success.
+- `db:explain "SELECT ..."` now analyses the SQL via `db:why --query=` instead of treating it as a query hash.
+- `log:replay` no longer tells the operator to enable `APP_DEBUG=true` when it is already on; it reports "(no headers captured in this trace)" instead.
+- `test:run --filter <name>` (space form) now forwards the filter to PHPUnit instead of dropping it.
+- All `make:*` generators now reject traversal names (`../`, absolute paths, backslashes) before name mangling instead of silently mangling them into a different class name.
+- `log:replay` no longer auto-registers a user on a 401 by default; `--allow-register` opts in with a random per-run password printed once. The hardcoded replay password has been removed.
+- `db:backup` no longer passes the MySQL password on the command line (visible in `ps`); credentials are passed via a 0600 `--defaults-extra-file` that is deleted after the dump.
+- `api:test` no longer prints absolute internal file paths in error output; paths are shown relative to the project root.
+- `scripts/release-check.php` now redirects PHPUnit's stdin from `/dev/null` itself, so the gate cannot hang on an open TTY-less stdin.
+- Replay targets (`log:replay`, `fix`, `test:regression`) now share one host validator that allows private/local hosts but rejects encoded IP literals (`0x…`, octal, short forms) curl would resolve differently from the string in the trace.
+- Routes registered on the Route facade before `App::boot()` are no longer silently dropped — `Route::setRouter()` now moves them from the auto-created router onto the App router (move, not copy, so repeated binds cannot duplicate routes).
+- `Route::registerAttributes()` called before `boot()` no longer silently registers nothing — it now uses the same auto-created router as `Route::get()` and `Route::resource()`, so attribute routes survive boot.
+
+### Changed
+- Http responses are capped at 10 MB by default; raise or disable it with `Http::maxResponseSize()`, or pass a per-request override (0 = unlimited).
+- Http no longer honors ambient proxy environment variables by default (explicit `Http::proxy()` opt-in).
+- Scheduler: `withoutOverlapping()` now releases its mutex when the task finishes (in a `finally` block, so it is released even if the task throws) — it is true de-overlap, not a throttle. Previously the mutex lived for the full TTL after every run, so an `everyMinute` task with the default 1440-minute TTL ran at most once per 24 hours. The TTL now only remains as a crash safety net for a process that dies mid-run without releasing. This reverses the v1.6.1 statement that "the mutex is still not released when the task finishes (1440-minute TTL, unchanged)".
+- `Validator` `max` rule: the special case comparing a field literally named `phone` by length is removed; use `regex` for phone length.
+- `QueryBuilder::where()` and `orWhere()` now throw `InvalidArgumentException` for array values — use `whereIn()` instead; previously the array was bound as the string `"Array"` and silently matched no rows.
+- `.env` files no longer overwrite variables already set in the real server environment (real env wins); the priority chain between `.env` files is unchanged.
+- Documented the `Env::cache()` contract — the argument is the `.env` file and the cache is written to `dirname($path)/storage/framework/env.php`, never to the argument itself.
+- The session cookie is marked `Secure` only on HTTPS requests (detected via `$_SERVER['HTTPS']`, port 443, or `X-Forwarded-Proto`), so sessions persist over plain HTTP including `php siro serve`.
+- Documented that public OAuth2 clients may revoke tokens with only their `client_id` (RFC 7009 §2.1 tolerates this); no behaviour change.
+- `JWT_SECRET` is validated lazily when JWT is actually used, so read-only CLI commands (e.g. `route:list`) no longer require a strong secret at boot.
+- `serve` and `live` now bind `127.0.0.1` by default (was `localhost`, which resolved IPv6-only); use `--host` for LAN access.
+- Empty results now exit 0 in `trace:list`, `log:tail`, `debug:last`, `replay`, `test:regression` and `db:why --slow` ("no data" is not an error).
+- `make:openapi` and `make:postman --output=` refuse to write outside the project root and refuse to overwrite an existing file unless `--force` is passed. Regenerating the default spec/collection therefore now requires `--force` when the file already exists.
+
+### Added
+- The `embedding_model` setting (`config/ai.php`, `AI_EMBEDDING_MODEL` / `AI_GEMINI_EMBEDDING_MODEL` env) — `embeddings()` now posts the embedding model instead of the chat model, falling back to the chat model when unset.
+- `Router::importRoutes()` and `Router::exportWhereConstraints()` (route migration API used by `Route::setRouter()`), and `Route::resetRouter()` for test isolation.
+- `ONBOARDING.md` (getting-started guide) and `docs/api/Model.md` (API reference for `Model`).
+
 ## v1.6.1 (2026-11-30)
 
 ### Fixed
@@ -159,7 +240,7 @@
 ## v1.6.0 (2026-11-29)
 
 ### Added
-- AI track (G9): new `Ai/` runtime — provider abstraction (`LlmProvider` interface + OpenAI-compatible provider by default + native Anthropic messages and Gemini adapters; `config/ai.php`; `ai:test-connection`); multi-turn chat with SSE streaming (`Http::stream()` + `Ai/SseResponse.php`) and structured output validated with `Validator.php`; agent + tool registry with a mandatory approval gate before mutating tools run (max 5 tool-call rounds/session, tool calls recorded as redacted `[SECURITY]` log lines via `Logger::security()` — `ai.tool.blocked` / `ai.tool.executed` — not a JSONL audit trail and not HMAC-chained; use `Audit::log()` for a tamper-evident JSONL trail); MCP client (`Ai/Mcp/McpClient.php`) to call external MCP tools plus standardized introspection contracts (`siro-mcp-server` stays a separate package); embeddings + `SimilaritySearch` against provider-hosted vector stores (pgvector only an optional hook); conversation memory trait + sample migration and a daily token budget (`Ai/Budget/`).
+- AI track (G9): new `Ai/` runtime — provider abstraction (`LlmProvider` interface + OpenAI-compatible provider by default + native Anthropic messages and Gemini adapters; `config/ai.php`; `ai:test-connection`); multi-turn chat with SSE streaming (`Http::stream()` + `Ai/SseResponse.php`) and structured output validated with `Ai\StructuredOutput::validate()` (a dedicated JSON-schema validator — not the `Validator.php` rule engine, whose rule language is flat and cannot express schemas); agent + tool registry with a mandatory approval gate before mutating tools run (max 5 tool-call rounds/session, tool calls recorded as redacted `[SECURITY]` log lines via `Logger::security()` — `ai.tool.blocked` / `ai.tool.executed` — not a JSONL audit trail and not HMAC-chained; use `Audit::log()` for a tamper-evident JSONL trail); MCP client (`Ai/Mcp/McpClient.php`) to call external MCP tools plus standardized introspection contracts (`siro-mcp-server` stays a separate package); embeddings + `SimilaritySearch` against provider-hosted vector stores (pgvector only an optional hook; embeddings use the chat model by default — there is no separate embedding-model setting in v1.6.0); conversation memory trait + sample migration and a daily token budget (`Ai/Budget/`).
 - 3 new CLI commands (102 → 105): `ai:test-connection`, `make:agent`, `make:tool`.
 
 **There are no breaking changes from v1.5.3 to v1.6.0.** The `Ai/` tree is entirely new; no existing public API signature changed. A7 image/audio + multimodal is deferred.
@@ -213,9 +294,10 @@
   returns early unless the literal key `"siro"` appears in the file
   (composer always serializes `extra.siro.providers` with that exact key,
   so a false negative cannot happen; a false positive only costs one full
-  parse, as before). Measured boot min 1.72–1.83 ms → 0.43–0.44 ms
-  (back-to-back on the same host; the earlier loaded-host session measured
-  2.36–2.48 ms before the fix). Regression tests: no-provider fixture, malformed JSON
+  parse, as before). Measured in-process re-boot min 1.72–1.83 ms → 0.39–0.57 ms
+  (best case, warm OPcache; the figure is a warm re-boot minimum, not a
+  cold start — a fresh-process cold start on this VM is ~85–120 ms;
+  re-measured 30 Nov 2026, PHP 8.4.28). Regression tests: no-provider fixture, malformed JSON
   without the key, and a declared provider still being discovered.
 
 ## v1.5.1 (2026-11-28)

@@ -7,10 +7,15 @@ namespace Siro\Core;
 /**
  * Input validation engine.
  *
- * Supports rules: required, email, numeric, integer, file, min, max,
- * confirmed, in, unique, exists. Returns structured error messages.
+ * Supports rules: required, required_if, nullable, email, numeric, integer,
+ * string, array, boolean, date, url, file, image, min, max, confirmed, in,
+ * regex, unique, exists. Returns structured error messages.
  * Messages are translated via Lang when available.
  * Custom rules can be registered via Validator::extend().
+ *
+ * Unknown rule names throw InvalidArgumentException instead of being
+ * silently ignored (a typo in a rule string must never mean "no check").
+ * Empty rule segments (e.g. a trailing '|') are ignored.
  *
  * @package Siro\Core
  */
@@ -104,18 +109,76 @@ final class Validator
             return !is_numeric($value) ? self::message('numeric', 'validation.numeric') : null;
         });
 
-        // Integer validation
+        // Integer validation: real integers and integer-like strings only.
+        // Booleans (filter_var would coerce true to 1) and floats — even
+        // integral ones such as 1.0 — are rejected.
         self::registerStrategy('integer', function ($value) {
+            if (is_int($value)) {
+                return null;
+            }
+            if (!is_string($value)) {
+                return self::message('integer', 'validation.integer');
+            }
             return filter_var($value, FILTER_VALIDATE_INT) === false ? self::message(
                 'integer',
                 'validation.integer'
             ) : null;
         });
 
-        // Date validation
+        // Array validation
+        self::registerStrategy('array', function ($value) {
+            return !is_array($value) ? self::message('array', 'validation.array') : null;
+        });
+
+        // String validation
+        self::registerStrategy('string', function ($value) {
+            return !is_string($value) ? self::message('string', 'validation.string') : null;
+        });
+
+        // Boolean validation: strict booleans plus the common JSON/form
+        // spellings 1/0 and '1'/'0'/'true'/'false'. Anything else
+        // ('yes', 'no', 'on', 2, ...) is rejected.
+        self::registerStrategy('boolean', function ($value) {
+            return !in_array($value, [true, false, 1, 0, '1', '0', 'true', 'false'], true)
+                ? self::message('boolean', 'validation.boolean')
+                : null;
+        });
+
+        // Image validation: the value must be a valid uploaded image file.
+        // UploadedFile::isImage() cross-checks the claimed extension
+        // against the detected MIME type (jpeg/png/gif/webp only) — the
+        // same check Request::validateFile() applies.
+        self::registerStrategy('image', function ($value): ?string {
+            return (!($value instanceof UploadedFile) || !$value->isImage())
+                ? self::message('image', 'validation.image')
+                : null;
+        });
+
+        // Date validation: only real calendar dates pass, in strict ISO
+        // form (Y-m-d or Y-m-d H:i:s). Relative strings ('tomorrow'),
+        // bare timestamps (1) and impossible dates ('2026-02-30', which
+        // strtotime() would silently normalise) are all rejected.
         self::registerStrategy('date', function ($value) {
-            $ts = is_int($value) || is_float($value) ? $value : strtotime(is_scalar($value) ? (string) $value : '');
-            return ($ts === false || $ts <= 0) ? self::message('date', 'validation.date') : null;
+            if (!is_string($value) || str_contains($value, "\0")) {
+                // NUL bytes make DateTimeImmutable::createFromFormat()
+                // throw ValueError; they are never a valid date anyway.
+                return self::message('date', 'validation.date');
+            }
+            foreach (['Y-m-d', 'Y-m-d H:i:s'] as $format) {
+                $dt = \DateTimeImmutable::createFromFormat($format, $value);
+                if ($dt === false) {
+                    continue;
+                }
+                $lastErrors = \DateTimeImmutable::getLastErrors();
+                if (
+                    ($lastErrors !== false && ($lastErrors['warning_count'] > 0 || $lastErrors['error_count'] > 0))
+                    || $dt->format($format) !== $value
+                ) {
+                    continue;
+                }
+                return null;
+            }
+            return self::message('date', 'validation.date');
         });
 
         // URL validation
@@ -129,7 +192,10 @@ final class Validator
                 ->isValid()) ? self::message('file', 'validation.file') : null;
         });
 
-        // Min validation (handles strings, numbers, files)
+        // Min validation (handles strings, numbers, files).
+        // Uniform rule: numeric values and numeric strings compare
+        // numerically; non-numeric strings compare by (trimmed) length.
+        // A boolean is not numeric, so it always fails min/max.
         self::registerStrategy('min', function (
             $value,
             ?string $param,
@@ -144,6 +210,10 @@ final class Validator
             if ($value instanceof UploadedFile && $value->isValid()) {
                 $sizeInKb = (int) ceil($value->getSize() / 1024);
                 return $sizeInKb < $min ? [self::message('min', 'validation.min'), ['min' => (string) $min]] : null;
+            }
+
+            if (is_bool($value)) {
+                return [self::message('min', 'validation.min'), ['min' => (string) $min]];
             }
 
             if (is_int($value)) {
@@ -169,7 +239,11 @@ final class Validator
             return null;
         });
 
-        // Max validation (handles strings, numbers, files)
+        // Max validation (handles strings, numbers, files).
+        // Same uniform rule as min: numeric strings compare numerically,
+        // non-numeric strings compare by (trimmed) length; booleans fail.
+        // (The old field-name carve-out that compared a field literally
+        // named 'phone' by length is removed: use regex for phone length.)
         self::registerStrategy('max', function (
             $value,
             ?string $param,
@@ -186,18 +260,15 @@ final class Validator
                 return $sizeInKb > $max ? [self::message('max', 'validation.max'), ['max' => (string) $max]] : null;
             }
 
+            if (is_bool($value)) {
+                return [self::message('max', 'validation.max'), ['max' => (string) $max]];
+            }
+
             if (is_int($value)) {
                 return $value > $max ? [self::message('max', 'validation.max'), ['max' => (string) $max]] : null;
             }
 
             if (is_string($value)) {
-                // Phone numbers look numeric but must be validated by length, not numeric value
-                if ($field === 'phone') {
-                    return strlen(trim($value)) > $max ? [
-                        self::message('max', 'validation.max'),
-                        ['max' => (string) $max]
-                    ] : null;
-                }
                 if (is_numeric($value)) {
                     return (float) $value > $max ? [
                         self::message('max', 'validation.max'),
@@ -239,23 +310,18 @@ final class Validator
                 : null;
         });
 
-        // Regex validation
+        // Regex validation. An uncompilable pattern is a validation
+        // failure, never a raw PHP warning: preg_match() warnings are
+        // suppressed and a `false` result means the rule fails.
         self::registerStrategy('regex', function ($value, ?string $param): ?string {
             if ($param === null) {
                 return null;
             }
-            try {
-                if (preg_match((string) $param, '') === false) {
-                    return null;
-                }
-            } catch (\Throwable $e) {
-                \Siro\Core\Logger::error('Regex validation failed: ' . $e->getMessage());
-                return null;
+            if (@preg_match((string) $param, '') === false) {
+                return self::message('regex', 'validation.regex');
             }
-            return !preg_match($param, is_scalar($value) ? (string) $value : '') ? self::message(
-                'regex',
-                'validation.regex'
-            ) : null;
+            $matched = @preg_match($param, is_scalar($value) ? (string) $value : '');
+            return $matched !== 1 ? self::message('regex', 'validation.regex') : null;
         });
     }
 
@@ -272,8 +338,10 @@ final class Validator
         self::initStrategies();
 
         foreach ($rules as $field => $ruleLine) {
-            // Skip wildcard rules in the main loop — they are handled in a second pass
-            if (str_contains($field, '.*.')) {
+            // Skip wildcard rules in the main loop — leaf wildcards
+            // (tags.*) and nested wildcards (items.*.product_id) are
+            // handled in the passes below.
+            if (str_contains($field, '.*.') || str_ends_with($field, '.*')) {
                 continue;
             }
 
@@ -287,7 +355,7 @@ final class Validator
                     || in_array('file', $fieldRules, true);
                 if (!$allowsArray && !isset($input[$field . '.*'])) {
                     $errors[$field][] = self::msg(
-                        self::message('array', 'validation.array'),
+                        self::message('not_array', 'validation.not_array'),
                         ['field' => self::label($field)]
                     );
                     continue;
@@ -316,18 +384,64 @@ final class Validator
             $nestedField = substr($field, $dotStarDotPos + 3);
 
             $arrayValue = $input[$baseKey] ?? null;
+            if ($arrayValue === null) {
+                continue;
+            }
             if (!is_array($arrayValue)) {
+                $errors[$baseKey][] = self::msg(
+                    self::message('array', 'validation.array'),
+                    ['field' => self::label($baseKey)]
+                );
                 continue;
             }
 
             foreach ($arrayValue as $index => $item) {
                 if (!is_array($item)) {
+                    // A non-array item under a wildcard that expects an
+                    // array element is a validation failure, not a skip.
+                    $errors[$baseKey . '.' . $index][] = self::msg(
+                        self::message('array', 'validation.array'),
+                        ['field' => self::label($baseKey . '.' . $index)]
+                    );
                     continue;
                 }
                 $nestedValue = $item[$nestedField] ?? null;
                 $indexedField = $baseKey . '.' . $index . '.' . $nestedField;
 
                 $fieldErrors = self::validateValue($nestedValue, $indexedField, $ruleLine, $input);
+                foreach ($fieldErrors as $errField => $errMsgs) {
+                    foreach ($errMsgs as $msg) {
+                        $errors[$errField][] = $msg;
+                    }
+                }
+            }
+        }
+
+        // Third pass: handle leaf wildcard rules (e.g. tags.*) — every
+        // element of the base array is validated against the rule line.
+        foreach ($rules as $field => $ruleLine) {
+            if (!str_ends_with($field, '.*')) {
+                continue;
+            }
+
+            $baseKey = substr($field, 0, -2);
+            if ($baseKey === '' || !array_key_exists($baseKey, $input)) {
+                continue;
+            }
+
+            $arrayValue = $input[$baseKey];
+            if (!is_array($arrayValue)) {
+                $errors[$baseKey][] = self::msg(
+                    self::message('array', 'validation.array'),
+                    ['field' => self::label($baseKey)]
+                );
+                continue;
+            }
+
+            foreach ($arrayValue as $index => $element) {
+                $indexedField = $baseKey . '.' . $index;
+
+                $fieldErrors = self::validateValue($element, $indexedField, $ruleLine, $input);
                 foreach ($fieldErrors as $errField => $errMsgs) {
                     foreach ($errMsgs as $msg) {
                         $errors[$errField][] = $msg;
@@ -382,14 +496,15 @@ final class Validator
             $parts = explode(',', $requiredIf, 2);
             $otherField = trim($parts[0]);
             $otherValue = trim($parts[1] ?? '');
-            if ($otherField !== '' && ($input[$otherField] ?? null) === $otherValue) {
+            if ($otherField !== '' && self::requiredIfMatches($input[$otherField] ?? null, $otherValue)) {
                 $isRequired = true;
             }
         }
 
-        // Check required
+        // Check required (empty arrays fail: a present-but-empty value is
+        // not a provided value; false and 0 still pass, as documented).
         $checkValue = is_string($value) ? trim($value) : $value;
-        if ($isRequired && ($checkValue === null || $checkValue === '')) {
+        if ($isRequired && ($checkValue === null || $checkValue === '' || $checkValue === [])) {
             $errors[$field][] = self::msg(
                 self::message('required', 'validation.required'),
                 ['field' => self::label($field)]
@@ -458,6 +573,8 @@ final class Validator
                     }
                     continue;
                 }
+                // Strategy ran and passed: next rule.
+                continue;
             }
 
             // Handle unique/exists rules (need database access)
@@ -504,9 +621,35 @@ final class Validator
                     }
                 }
             }
+
+            // Anything reaching here is not a custom rule, not a built-in
+            // strategy and not unique/exists: an unknown rule name. That
+            // is a programmer error (usually a typo) and must fail loudly
+            // instead of silently meaning "no validation". Empty rule
+            // segments (e.g. from a trailing '|') are ignored.
+            if ($ruleName !== '' && $ruleName !== 'unique' && $ruleName !== 'exists') {
+                throw new \InvalidArgumentException(
+                    "Unknown validation rule '{$ruleName}' for field '{$field}'."
+                );
+            }
         }
 
         return $errors;
+    }
+
+    /**
+     * required_if comparison: strict match, plus loose numeric equivalence
+     * so a JSON-decoded int 1 (or float 1.0) matches the rule value '1'.
+     */
+    private static function requiredIfMatches(mixed $actual, string $expected): bool
+    {
+        if ($actual === $expected) {
+            return true;
+        }
+        if (is_numeric($actual) && is_numeric($expected)) {
+            return (float) $actual === (float) $expected;
+        }
+        return false;
     }
 
     /** @param array<string, string> $replace */
@@ -538,7 +681,11 @@ final class Validator
             'validation.confirmed' => ':field confirmation does not match',
             'validation.in' => ':field must be one of: :values',
             'validation.file' => ':field must be a valid file',
-            'validation.array' => ':field must not be an array',
+            'validation.image' => ':field must be an image',
+            'validation.string' => ':field must be a string',
+            'validation.boolean' => ':field must be a boolean',
+            'validation.array' => ':field must be an array',
+            'validation.not_array' => ':field must not be an array',
         ];
 
         $msg = $defaults[$key] ?? $key;

@@ -9,9 +9,11 @@ namespace Siro\Core\Ai;
  * JSON-schema subset (G9 A2).
  *
  * Supported schema keys: `type` (object/string/integer/number/boolean/
- * array), `required`, `properties`, `enum`, `items`. Any violation throws
+ * array), `required`, `properties`, `enum`, `items`,
+ * `additionalProperties`. Any violation throws
  * an AiException with a clear, path-qualified message — broken JSON is
- * never returned.
+ * never returned. Error messages never embed more than 200 characters
+ * of an offending value (long values are truncated).
  *
  * Note on Validator.php: its rule language is flat (`'field' =>
  * 'required|integer'`) and cannot express nested `properties` / `items`
@@ -106,10 +108,14 @@ final class StructuredOutput
             }
         }
 
-        if ($type === 'object' || ($type === null && isset($schema['properties']))) {
+        // `required` is enforced for any object-shaped value, whether
+        // or not the schema gates on `type: object`: a required-only
+        // schema (no `type`, no `properties`) must still reject a
+        // payload that omits a required field.
+        if ($type === 'object' || ($type === null && (isset($schema['properties']) || isset($schema['required'])))) {
             if (!is_array($value)) {
-                // A schema with `properties` describes an object: a
-                // non-array value must fail, never silently pass.
+                // A schema with `properties`/`required` describes an
+                // object: a non-array value must fail, never silently pass.
                 throw new AiException(
                     "Structured output validation failed at '{$path}': expected object, got "
                     . self::describeValue($value) . '.'
@@ -137,6 +143,20 @@ final class StructuredOutput
                     if (array_key_exists($field, $value)) {
                         $childPath = $path === '$' ? $field : $path . '.' . $field;
                         self::checkValue($value[$field], self::asSchema($fieldSchema, $field), $childPath);
+                    }
+                }
+            }
+            // additionalProperties:false rejects any key the schema
+            // does not declare (JSON Schema semantics: with no
+            // `properties` at all, every key is additional).
+            if (($schema['additionalProperties'] ?? null) === false) {
+                $declared = is_array($properties) ? array_keys($properties) : [];
+                foreach (array_keys($value) as $field) {
+                    if (!in_array($field, $declared, true)) {
+                        throw new AiException(
+                            "Structured output validation failed at '{$path}': additional property '{$field}' "
+                            . 'is not allowed (additionalProperties is false).'
+                        );
                     }
                 }
             }
@@ -177,10 +197,16 @@ final class StructuredOutput
         }
     }
 
+    /**
+     * Short human-readable description of a value for error messages.
+     * String values are capped at 200 characters so a huge offending
+     * value can never bloat an exception (previously a 5 KB value was
+     * embedded verbatim).
+     */
     private static function describeValue(mixed $value): string
     {
         if (is_string($value)) {
-            return 'string "' . $value . '"';
+            return 'string "' . self::truncate($value) . '"';
         }
         if (is_int($value) || is_float($value)) {
             return gettype($value) . ' ' . (string) $value;
@@ -202,8 +228,17 @@ final class StructuredOutput
     {
         $parts = [];
         foreach ($values as $value) {
-            $parts[] = is_string($value) ? '"' . $value . '"' : self::describeValue($value);
+            $parts[] = is_string($value) ? '"' . self::truncate($value) . '"' : self::describeValue($value);
         }
         return implode(', ', $parts);
+    }
+
+    /** Cap an embedded string at 200 characters (multibyte-safe). */
+    private static function truncate(string $value): string
+    {
+        if (mb_strlen($value) <= 200) {
+            return $value;
+        }
+        return mb_substr($value, 0, 200) . '… [truncated]';
     }
 }

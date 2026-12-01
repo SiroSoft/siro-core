@@ -15,12 +15,29 @@ namespace Siro\Core;
  * As a configurator, allows chaining:
  *   Route::get('/path', $handler)->middleware([...])->cache(60)
  *
+ * Limitation (post-v1.6.1 H8): a configurator returned by a pre-boot
+ * Route::get()/post()/… call holds the throwaway router (readonly), so
+ * ->middleware()/->where()/->cache() chained onto it AFTER boot apply to
+ * the cleared throwaway and are lost — only ->name() still works (it
+ * writes the static registry). Chain attributes immediately when
+ * registering; do not hold a configurator across App::boot().
+ *
  * @package Siro\Core
  */
 final class Route
 {
     /** @var Router|null */
     private static ?Router $routerInstance = null;
+
+    /**
+     * Whether $routerInstance was auto-created by the facade (registerRoute/
+     * resource/registerAttributes) rather than set explicitly via setRouter().
+     * Only an auto-created ("throwaway") router's routes migrate on the next
+     * setRouter() call (post-v1.6.1 H8): an explicitly-set router is owned
+     * by whoever set it, and re-binding must never silently move its routes
+     * — test setUps/tearDowns rely on setRouter() being a plain rebind.
+     */
+    private static bool $routerInstanceIsThrowaway = false;
 
     /** @var array<string, array{method:string, path:string}> */
     private static array $namedRoutes = [];
@@ -33,11 +50,30 @@ final class Route
     }
 
     /**
-     * Set the router instance for the facade
+     * Set the router instance for the facade.
+     *
+     * If the previous router was auto-created by the facade (a "throwaway"
+     * router from a pre-boot Route::get()/resource()/registerAttributes()
+     * call), its routes MOVE to the new router (move, not copy): a route
+     * registered before App::boot() lands on the App's real router instead
+     * of being silently dropped (post-v1.6.1 H8). Re-binding the same
+     * instance is a no-op, and a route already present on the new router
+     * (same method + path) wins over the migrated one, so repeated binds
+     * can never duplicate a route. A previous router set explicitly via
+     * setRouter() is never migrated — it is owned by whoever set it.
      */
     public static function setRouter(Router $router): void
     {
+        $previous = self::$routerInstance;
+        if ($previous === $router) {
+            return;
+        }
+        if ($previous !== null && self::$routerInstanceIsThrowaway) {
+            $router->importRoutes($previous->exportRoutes(), $previous->exportWhereConstraints());
+            $previous->clearRoutes();
+        }
         self::$routerInstance = $router;
+        self::$routerInstanceIsThrowaway = false;
     }
 
     /**
@@ -46,6 +82,16 @@ final class Route
     public static function getRouter(): ?Router
     {
         return self::$routerInstance;
+    }
+
+    /**
+     * Unbind the facade router (test isolation). The next facade call
+     * auto-creates a fresh throwaway router, as in a fresh process.
+     */
+    public static function resetRouter(): void
+    {
+        self::$routerInstance = null;
+        self::$routerInstanceIsThrowaway = false;
     }
 
     /**
@@ -213,6 +259,7 @@ final class Route
             // Auto-create a router if none is set
             $router = new Router();
             self::$routerInstance = $router;
+            self::$routerInstanceIsThrowaway = true;
         }
 
         $lowerMethod = strtolower($method);
@@ -242,6 +289,7 @@ final class Route
         if ($router === null) {
             $router = new Router();
             self::$routerInstance = $router;
+            self::$routerInstanceIsThrowaway = true;
         }
         return $router->resource($name, $controller, $middleware, $cacheTtl, $only, $except);
     }
@@ -264,7 +312,12 @@ final class Route
     ): void {
         $router = self::$routerInstance;
         if ($router === null) {
-            return;
+            // Auto-create a router if none is set, like registerRoute() and
+            // resource(): pre-boot attribute routes then migrate to the
+            // App router at boot() instead of being silently dropped (H8).
+            $router = new Router();
+            self::$routerInstance = $router;
+            self::$routerInstanceIsThrowaway = true;
         }
 
         if (!is_dir($controllerDir)) {

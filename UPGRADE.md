@@ -11,6 +11,73 @@ against v0.41.x continues to work unchanged.
 
 ---
 
+## Unreleased (post-v1.6.1 fix round)
+
+Behaviour fixes only — no stable public API signature changes. The items
+below change behaviour that was previously broken or silently wrong; read
+them if you relied on the old behaviour.
+
+- **Scheduler `withoutOverlapping()` is true de-overlap again.** The mutex
+  is released when the task finishes (in a `finally` block), so an
+  `everyMinute` task runs every minute again. The TTL remains only as a
+  crash safety net for a process that dies mid-run. This reverses the
+  v1.6.1 wording ("the mutex is still not released after a run
+  (1440-minute TTL, unchanged)").
+- **Http ignores ambient proxy variables by default.** `http_proxy` /
+  `https_proxy` / `no_proxy` are no longer honoured unless you opt in
+  with `Http::proxy(...)`. If your app relied on the ambient proxy, set
+  it explicitly. The SSRF validator now assumes a direct connection.
+- **Http responses are capped at 10 MB by default.** Raise or disable it
+  with `Http::maxResponseSize()`, or pass a per-request override
+  (0 = unlimited). `RuntimeManager::download()` is uncapped.
+- **Validator now enforces documented rules.** `integer`, `required`,
+  wildcards (`tags.*`, `items.*.product_id`), `required_if`, `image`,
+  `array`, `string`, `boolean`, `min`/`max` and `date` were silently
+  ignored or lax in places; they now validate (or fail) as documented.
+  Consequences: an unknown rule name now throws `InvalidArgumentException`
+  (so `pdf`/`extensions` must go through `Request::validateFile()`, not
+  `validate()`); `date` accepts only real `Y-m-d` / `Y-m-d H:i:s` dates
+  (no relative strings like `tomorrow`); the `max` rule's special case
+  for a field literally named `phone` is removed (use `regex`).
+- **Real server environment wins over `.env`.** Variables already set in
+  the real environment are no longer overwritten by `.env` files.
+- **JWT tightening.** Tokens whose `exp` is exactly `now` are now expired
+  (`exp <= now`). `iss` is validated on decode only when an expected
+  issuer is configured (`JWT::decode(..., ['iss' => '…'])` or
+  `JWT_ISSUER`). `aud` is enforced only when passed to `decode()`
+  (`['aud' => '…']`). `Encrypter` rejects keys shorter than 16 chars.
+- **Session `Secure` cookie is scheme-based.** The cookie is `Secure`
+  only on HTTPS requests, so sessions persist over plain HTTP
+  (including `php siro serve`).
+- **Queue timeouts are enforced.** With pcntl available an over-running
+  job is interrupted by SIGALRM at its timeout; without pcntl the
+  overrun is logged as a warning after the job. JSON-array job payloads
+  are dead-lettered immediately instead of being retried.
+- **`QueryBuilder::where()` / `orWhere()` reject array values** with
+  `InvalidArgumentException`; use `whereIn()`.
+- **`serve` / `live` bind `127.0.0.1` by default** (was `localhost`);
+  use `--host` for LAN access.
+- **Empty results exit 0** in `trace:list`, `log:tail`, `debug:last`,
+  `replay`, `test:regression` and `db:why --slow`.
+- **`make:openapi` / `make:postman` refuse to overwrite** an existing
+  spec/collection unless `--force` is passed; regenerating the default
+  files therefore now requires `--force` on repeat runs.
+- **`log:replay` no longer auto-registers a user on a 401**; pass
+  `--allow-register` to opt in (a random per-run password is printed
+  once). The hardcoded replay password is removed.
+- **SVG uploads are removed** from the upload allowlist (stored-XSS
+  vector).
+- **Env cache hardening.** Sensitive keys (`*_URL`, `*PASSWORD*`,
+  `*SECRET*`, `*TOKEN*`, `*KEY*`) are never cached; `Env::cache()`
+  refuses when `APP_KEY` is shorter than 16 chars.
+- **Ai/ track (EXPERIMENTAL):** `Agent::run()` gains a `truncated` key;
+  `streamAsk()` now throws on SSE error events instead of returning an
+  empty reply; Gemini tool-call ids are generated (`call_…`) instead of
+  the tool name — match on `name`, not `id`. The new `embedding_model`
+  setting (`config/ai.php`, `AI_EMBEDDING_MODEL` /
+  `AI_GEMINI_EMBEDDING_MODEL`) makes `embeddings()` post the embedding
+  model instead of the chat model.
+
 ## v1.6.0 → v1.6.1 (2026-11-30)
 
 **Breaking change inside the EXPERIMENTAL `Ai/` track only (audit H1
@@ -67,8 +134,7 @@ third-party or unreviewed tools as mutating.
   else the command string); closure keys were previously derived from
   `spl_object_id()`, so the lock could never match across
   `schedule:run` invocations. String tasks keep their legacy key.
-  Acquisition is now atomic; the mutex is still not released after a
-  run (1440-minute TTL, unchanged).
+  Acquisition is now atomic; the mutex is released when the task finishes (in a `finally` block), so `withoutOverlapping()` is true de-overlap — an `everyMinute` task runs every minute again. The TTL remains only as a crash safety net for a process that dies mid-run.
 - `make:auth` now generates 4 migrations (see `docs/CLI.md`,
   "make:auth") and merges auth routes into `routes/api.php` instead of
   overwriting it. Run `php siro migrate` after `make:auth`.
@@ -140,7 +206,9 @@ deliberately). No API changes; no migration needed.
 **There are no breaking changes from v1.5.1 to v1.5.2.** This is a
 performance patch: `App::discoverPackageProviders()` no longer parses the
 whole `vendor/composer/installed.json` on every boot when no package declares
-a provider (boot min 1.72–1.83 ms → 0.43–0.44 ms). No API changes; no
+a provider (in-process re-boot min 1.72–1.83 ms → 0.39–0.57 ms, best case with
+warm OPcache; a fresh-process cold start is ~85–120 ms — re-measured 30 Nov 2026,
+PHP 8.4.28). No API changes; no
 migration needed.
 
 ---

@@ -21,10 +21,16 @@ use Siro\Core\Http;
  * estimated tokens are reserved atomically before each provider call
  * and settled against the provider-reported actual usage after it (the
  * same reserve/settle pair the Agent uses). On the SSE path the streamed
- * deltas carry no usage metadata, so the reservation stands as the
- * charge for that turn. Without a budget the session is unenforced —
- * use {@see ProviderFactory::chatSession()} to get a session with the
+ * usage metadata (when the vendor sends it, usually on the final chunk)
+ * is used to settle; when the stream carries no usage the reservation
+ * stands as the charge for that turn. Without a budget the session is
+ * unenforced — use {@see ProviderFactory::chatSession()} to get a session with the
  * configured budget already attached.
+ *
+ * History is mutated only after a turn succeeds: the user message is
+ * sent as part of a request copy, and appended to the session (with
+ * the assistant reply) only once the call returns — a failed call or
+ * a retry can never duplicate it (R1B-N9 / R3B-N11).
  *
  * @package Siro\Core\Ai
  */
@@ -49,22 +55,27 @@ final class ChatSession
     /**
      * Send one user message and append the assistant's reply.
      *
+     * The user message is appended to the session only after the
+     * provider call succeeds: on failure the history is untouched, so
+     * a retry sends the message exactly once (R1B-N9).
+     *
      * @param array<string, mixed> $options
      * @return array{content: string, model: string, finish_reason: string|null,
      *               usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int}}
      */
     public function ask(string $message, array $options = []): array
     {
-        $this->messages[] = ['role' => 'user', 'content' => $message];
-        $estimate = $this->budget !== null ? $this->estimateTokens($this->messages) : 0;
+        $userMessage = ['role' => 'user', 'content' => $message];
+        $requestMessages = [...$this->messages, $userMessage];
+        $estimate = $this->budget !== null ? $this->estimateTokens($requestMessages) : 0;
         if ($this->budget !== null) {
             $this->budget->reserve($estimate);
         }
-        $result = $this->provider->chat($this->messages, $options);
+        $result = $this->provider->chat($requestMessages, $options);
         if ($this->budget !== null) {
             $this->budget->settle($estimate, self::usageArray($result['usage']));
         }
-        $this->messages[] = ['role' => 'assistant', 'content' => $result['content']];
+        $this->messages = [...$requestMessages, ['role' => 'assistant', 'content' => $result['content']]];
         return $result;
     }
 
@@ -74,8 +85,16 @@ final class ChatSession
      * The SSE path returns the model that was actually used: `$options['model']`
      * when given, otherwise the `model` in the caller-supplied
      * `$options['payload']` (the stream itself carries no model field), or
-     * `''` when neither is given. Usage stays zeroed: SSE text deltas
-     * carry no usage metadata, so no token counts can be reported.
+     * `''` when neither is given. Usage is the real streamed usage when
+     * the vendor sends it (OpenAI `usage` / Gemini `usageMetadata`,
+     * usually on the final chunk — see {@see SseResponse::extractUsage()}),
+     * and zeroed only when the stream carries none.
+     *
+     * An `event: error` in the stream throws an AiException with the
+     * vendor's message instead of being swallowed as an empty reply.
+     * Like ask(), the user message is appended to the session only
+     * after the stream succeeds — a failed stream or a retry never
+     * duplicates it (R3B-N11).
      *
      * @param callable(string $token): void $onToken
      * @param array<string, mixed> $options e.g. ['stream_url' => ..., 'payload' => [...],
@@ -83,49 +102,66 @@ final class ChatSession
      * @return array{content: string, model: string, finish_reason: string|null,
      *               usage: array{prompt_tokens: int, completion_tokens: int, total_tokens: int}}
      *
-     * @throws AiException when the streaming endpoint returns an HTTP error.
+     * @throws AiException when the streaming endpoint returns an HTTP error
+     *   or an SSE error event.
      */
     public function streamAsk(string $message, callable $onToken, array $options = []): array
     {
-        $this->messages[] = ['role' => 'user', 'content' => $message];
+        $userMessage = ['role' => 'user', 'content' => $message];
+        $requestMessages = [...$this->messages, $userMessage];
 
         $streamUrl = $options['stream_url'] ?? $options['url'] ?? null;
         if (!is_string($streamUrl) || $streamUrl === '') {
             $chatOptions = $options;
             unset($chatOptions['stream_url'], $chatOptions['url'], $chatOptions['payload'], $chatOptions['headers']);
-            $estimate = $this->budget !== null ? $this->estimateTokens($this->messages) : 0;
+            $estimate = $this->budget !== null ? $this->estimateTokens($requestMessages) : 0;
             if ($this->budget !== null) {
                 $this->budget->reserve($estimate);
             }
-            $result = $this->provider->chat($this->messages, $chatOptions);
+            $result = $this->provider->chat($requestMessages, $chatOptions);
             if ($this->budget !== null) {
                 $this->budget->settle($estimate, self::usageArray($result['usage']));
             }
             if ($result['content'] !== '') {
                 $onToken($result['content']);
             }
-            $this->messages[] = ['role' => 'assistant', 'content' => $result['content']];
+            $this->messages = [...$requestMessages, ['role' => 'assistant', 'content' => $result['content']]];
             return $result;
         }
 
-        // SSE deltas carry no usage metadata, so the reservation below
-        // stands as the charge for this turn (it is never settled).
+        // SSE deltas may carry usage metadata (usually on the final
+        // chunk); when they carry none, the reservation below stands
+        // as the charge for this turn (it is never settled).
+        $estimate = $this->budget !== null ? $this->estimateTokens($requestMessages) : 0;
         if ($this->budget !== null) {
-            $this->budget->reserve($this->estimateTokens($this->messages));
+            $this->budget->reserve($estimate);
         }
 
-        $payload = $options['payload'] ?? ['messages' => $this->messages, 'stream' => true];
+        $payload = $options['payload'] ?? ['messages' => $requestMessages, 'stream' => true];
         /** @var array<string, string> $headers */
         $headers = $options['headers'] ?? [];
 
         $content = '';
         $buffer = '';
-        $onChunk = static function (string $chunk) use ($onToken, &$content, &$buffer): void {
+        $usage = ['prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0];
+        $streamError = null;
+        $onChunk = static function (string $chunk) use ($onToken, &$content, &$buffer, &$usage, &$streamError): void {
             $buffer .= str_replace("\r\n", "\n", $chunk);
             while (($pos = strpos($buffer, "\n\n")) !== false) {
                 $block = substr($buffer, 0, $pos);
                 $buffer = substr($buffer, $pos + 2);
-                $text = SseResponse::extractText(SseResponse::parse($block));
+                $events = SseResponse::parse($block);
+                // An error event aborts the turn (thrown after the
+                // stream returns, below) — it is never swallowed.
+                $error = SseResponse::extractError($events);
+                if ($error !== null && $streamError === null) {
+                    $streamError = $error;
+                }
+                $blockUsage = SseResponse::extractUsage($events);
+                if ($blockUsage['total_tokens'] !== 0) {
+                    $usage = $blockUsage;
+                }
+                $text = SseResponse::extractText($events);
                 if ($text !== '') {
                     $content .= $text;
                     $onToken($text);
@@ -139,14 +175,31 @@ final class ChatSession
         }
 
         if ($buffer !== '') {
-            $text = SseResponse::extractText(SseResponse::parse($buffer));
+            $events = SseResponse::parse($buffer);
+            $error = SseResponse::extractError($events);
+            if ($error !== null && $streamError === null) {
+                $streamError = $error;
+            }
+            $blockUsage = SseResponse::extractUsage($events);
+            if ($blockUsage['total_tokens'] !== 0) {
+                $usage = $blockUsage;
+            }
+            $text = SseResponse::extractText($events);
             if ($text !== '') {
                 $content .= $text;
                 $onToken($text);
             }
         }
 
-        $this->messages[] = ['role' => 'assistant', 'content' => $content];
+        if ($streamError !== null) {
+            throw new AiException('Streaming failed: ' . $streamError);
+        }
+
+        if ($this->budget !== null && $usage['total_tokens'] !== 0) {
+            $this->budget->settle($estimate, $usage);
+        }
+
+        $this->messages = [...$requestMessages, ['role' => 'assistant', 'content' => $content]];
 
         // The provider exposes no model accessor, so the streamed model is
         // the one the caller asked for: $options['model'] first, then the
@@ -162,7 +215,7 @@ final class ChatSession
             'content' => $content,
             'model' => $model,
             'finish_reason' => 'stop',
-            'usage' => ['prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0],
+            'usage' => $usage,
         ];
     }
 

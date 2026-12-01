@@ -29,6 +29,13 @@ final class MakeControllerCommand implements \Siro\Core\Commands\CommandInterfac
             return 1;
         }
 
+        // R1C-N5: validate the RAW name before studly()/normalize
+        // mangling — mangling silently turned '../Evil' into 'Evil'
+        // (exit 0, file written). Safety must not rest on mangling.
+        if (!$this->requireSafeGeneratorName($name, 'Controller', 'php siro make:controller UserController')) {
+            return 1;
+        }
+
         $class = $this->normalizeControllerClass($name);
         if ($class === 'Controller' || $class === '') {
             $this->write('Controller name must contain letters. Example: php siro make:controller UserController');

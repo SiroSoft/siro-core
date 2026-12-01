@@ -22,6 +22,10 @@ Welcome to the Siro Core documentation! This index helps you find the right guid
 
 ### API References
 - **[Router API](api/Router.md)** — HTTP routing and middleware
+- **[Model API](api/Model.md)** — Active Record: querying, casts, relations, serialization
+
+### Getting Started
+- **[Onboarding](../ONBOARDING.md)** — Install → first route → first test
 
 ### Quick Links
 - **[README](../README.md)** — Overview, install, quick start
@@ -86,5 +90,5 @@ php siro up                      # Disable maintenance mode
 
 ---
 
-*Last updated: May 11, 2026*  
-*Documentation version: 1.0*
+*Last updated: November 30, 2026*  
+*Documentation version: 1.6*

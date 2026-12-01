@@ -131,7 +131,15 @@ final class FuzzQueryBuilderTest extends TestCase
             $sql = $qb->toSql();
             $this->assertIsString($sql);
         } catch (\Throwable $e) {
-            $this->assertStringContainsStringIgnoringCase('Unsupported', $e->getMessage());
+            // where() is expected to throw for a few designed cases: an
+            // array value (L14-1: "use whereIn() instead") and genuinely
+            // unsupported operators/values. Anything else is a bug.
+            $message = $e->getMessage();
+            $this->assertTrue(
+                str_contains(strtolower($message), 'unsupported')
+                    || str_contains($message, 'does not accept an array value'),
+                'Unexpected exception from where(): ' . $message,
+            );
         }
     }
 

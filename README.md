@@ -6,9 +6,9 @@
 
 <div align="center">
 
-[![PHP 8.2+](https://img.shields.io/badge/php-%3E%3D8.2-brightgreen.svg)](https://php.net)
+[![PHP 8.4+](https://img.shields.io/badge/php-%3E%3D8.4-brightgreen.svg)](https://php.net)
 [![PHPStan](https://img.shields.io/badge/PHPStan-Level%20Max-brightgreen)](https://phpstan.org)
-[![Tests](https://img.shields.io/badge/tests-20K%2B%20pass-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-22K%2B%20pass-brightgreen)](tests/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 </div>
@@ -162,7 +162,7 @@ php siro fix                 # Fix & auto-test
 | **ORM** | Active Record, HasOne/HasMany/BelongsTo/BelongsToMany, eager loading, soft deletes, identity map, N+1 detection |
 | **Auth** | JWT (HS256/RS256), key rotation, per-token revocation, refresh rotation, API keys, RBAC |
 | **Security** | CSP, CSRF, CORS, rate limiting (Redis/file), audit logging, OWASP Top 10 mitigated |
-| **CLI** | 99 commands: `make:crud`, `migrate`, `db:why`, `api:why`, `log:replay`, `test:regression`, `fix` |
+| **CLI** | 105 commands: `make:crud`, `migrate`, `db:why`, `api:why`, `log:replay`, `test:regression`, `fix` |
 | **Debug** | Side-effect-aware request replay, outbound HTTP tracing, queue correlation, trace search (IP/path/status/time), `api:why`, `db:why`, N+1 detection, log sanitization |
 | **Database** | Query Builder, Schema Builder, migrations, SQLite/MySQL/PostgreSQL, pagination, row locking |
 | **Cache** | File + Redis drivers, HMAC-signed config cache |
@@ -178,14 +178,20 @@ php siro fix                 # Fix & auto-test
 ## Performance
 
 ```
-Cold boot (Linux + OPcache, estimated):  ~0.5 ms
-Cold boot (Windows, no OPcache):         ~2.4 ms (measured)
-Route dispatch static O(1):              ~0.003 ms (~361K ops/sec)
-Full-stack (warm route+response):        ~0.003 ms (~404K ops/sec)
-Memory (framework baseline):              ~4 MB
+In-process re-boot (Linux, PHP 8.4, OPcache, no xdebug):  ~0.5 ms avg
+  (min ~0.4 ms; ~6.5 ms avg with xdebug loaded)
+Fresh-process cold start (interpreter + autoload + boot):  ~85–120 ms
+Route dispatch (full, pre-built request):                 ~0.06 ms (~16K ops/sec)
+Memory (framework baseline, peak):                        ~4 MB allocated
 ```
 
-Methodology: [BENCHMARK.md](BENCHMARK.md)
+Measured 30 Nov 2026 on the shared CI VM (PHP 8.4.28, Linux, OPcache
+enabled) with `scripts/bench-boot.php` (50 iterations after 5 warmup) and
+fresh `php` processes for the cold-start figure. The ~0.5 ms figure is a
+warm, in-process re-boot minimum — it is NOT a cold start: a real cold
+process start is ~85–120 ms, dominated by PHP startup and first-compile
+(CLI OPcache has no cross-process cache). See [BENCHMARK.md](BENCHMARK.md)
+for methodology and real HTTP throughput numbers.
 
 ---
 
@@ -194,16 +200,15 @@ Methodology: [BENCHMARK.md](BENCHMARK.md)
 | Gate | Result |
 |------|--------|
 | PHPStan (Level Max) | **0 errors** |
-| Psalm (Level 1 + taint) | **0 errors** |
-| Unit + Integration tests | **20,900+ — 0 failures** |
-| Mutation testing | MSI **~83%** (Auth 82%, Middleware 83%) |
+| Unit + Integration tests | **23,279 tests / 45,163 assertions — 0 failures** (verified gate on the post-v1.6.1 fix round, unreleased, 30 Nov 2026; v1.6.1 released at 22,940 / 42,808) |
+| Mutation testing | MSI **~83%** (Auth 82%, Middleware 83%) — baseline measured at v0.40.0 (20 Aug 2026), not re-measured at v1.6.1; see [COVERAGE.md](COVERAGE.md) |
 | Composer audit | **0 vulnerabilities** |
 
 ---
 
 ## Requirements
 
-- PHP 8.2+
+- PHP 8.4.1+
 - `ext-pdo`, `ext-json`, `ext-mbstring`
 
 ---

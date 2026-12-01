@@ -22,7 +22,9 @@ final class LiveCommand implements \Siro\Core\Commands\CommandInterface
     use CommandSupport;
 
     private int $port = 9090;
-    private string $host = 'localhost';
+    // F7: default to the IPv4 loopback (see ServeCommand) — `localhost`
+    // resolves to ::1 and the server would bind IPv6-only.
+    private string $host = '127.0.0.1';
     private bool $shutdown = false;
 
     public function __construct(private readonly string $basePath)
@@ -39,7 +41,7 @@ final class LiveCommand implements \Siro\Core\Commands\CommandInterface
     public function run(array $args): int
     {
         $this->port = 9090;
-        $this->host = 'localhost';
+        $this->host = '127.0.0.1';
         $rawPort = '9090';
 
         foreach ($args as $arg) {

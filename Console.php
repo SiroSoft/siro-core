@@ -885,11 +885,23 @@ final class Console
 
         /** @var class-string $handlerClass */
         $handlerClass = $registry[$command]['handler'];
-        $handlerInstance = new $handlerClass($this->basePath);
-        if (!$handlerInstance instanceof \Siro\Core\Commands\CommandInterface) {
-            throw new \RuntimeException("Command {$command} must implement CommandInterface");
+        try {
+            $handlerInstance = new $handlerClass($this->basePath);
+            if (!$handlerInstance instanceof \Siro\Core\Commands\CommandInterface) {
+                throw new \RuntimeException("Command {$command} must implement CommandInterface");
+            }
+            return $handlerInstance->run($args);
+        } catch (\Throwable $e) {
+            // Top-level CLI handler (F4): a command throwing must never
+            // surface as an uncaught fatal with a stack trace and absolute
+            // paths. Show only a clean one-line error and exit 1.
+            $message = $e->getMessage();
+            $message = str_replace($this->basePath, '', $message);
+            $message = str_replace(__DIR__, '', $message);
+            $this->write('');
+            $this->write('  ❌ Error: ' . $message);
+            return 1;
         }
-        return $handlerInstance->run($args);
     }
 
     private function printWorkflow(): void

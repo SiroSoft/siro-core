@@ -10,12 +10,22 @@ final class DatabaseCommand implements CommandInterface
 {
     use CommandSupport;
 
-    /** @phpstan-ignore property.onlyWritten */
     private string $basePath;
 
     public function __construct(string $basePath = '')
     {
         $this->basePath = $basePath;
+    }
+
+    /**
+     * Resolve a path inside the app the Console was pointed at (F5).
+     * `db` used to resolve `.env` against the process CWD, so running it
+     * from anywhere else silently configured the wrong directory.
+     */
+    private function projectPath(string $suffix = ''): string
+    {
+        $base = $this->basePath !== '' ? $this->basePath : (string) getcwd();
+        return $suffix === '' ? $base : $base . DIRECTORY_SEPARATOR . $suffix;
     }
 
     /** @param array<int, string> $args */
@@ -38,7 +48,7 @@ final class DatabaseCommand implements CommandInterface
 
     private function initSqlite(): int
     {
-        $envPath = getcwd() . DIRECTORY_SEPARATOR . '.env';
+        $envPath = $this->projectPath('.env');
         if (!is_file($envPath)) {
             $this->write('No .env file found. Run this from your project root.');
             return 1;
@@ -66,8 +76,9 @@ final class DatabaseCommand implements CommandInterface
         }
 
         // Ensure SQLite file exists
-        $dbFile = getcwd() . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR .
-            'database.sqlite';
+        $dbFile = $this->projectPath(
+            'storage' . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'database.sqlite'
+        );
         $dbDir = dirname($dbFile);
         if (!is_dir($dbDir)) {
             mkdir($dbDir, 0755, true);
@@ -90,7 +101,7 @@ final class DatabaseCommand implements CommandInterface
             return 1;
         }
 
-        $envPath = getcwd() . DIRECTORY_SEPARATOR . '.env';
+        $envPath = $this->projectPath('.env');
         if (!is_file($envPath)) {
             $this->write('No .env file found. Creating one...');
             copy($envPath . '.example', $envPath);
@@ -133,7 +144,7 @@ final class DatabaseCommand implements CommandInterface
             return 1;
         }
 
-        $envPath = getcwd() . DIRECTORY_SEPARATOR . '.env';
+        $envPath = $this->projectPath('.env');
         if (!is_file($envPath)) {
             $this->write('No .env file found. Creating one...');
             copy($envPath . '.example', $envPath);
@@ -210,7 +221,7 @@ final class DatabaseCommand implements CommandInterface
         }
 
         // Show current .env config
-        $envPath = getcwd() . DIRECTORY_SEPARATOR . '.env';
+        $envPath = $this->projectPath('.env');
         if (is_file($envPath)) {
             $env = file_get_contents($envPath);
             if ($env !== false && preg_match('/^DB_CONNECTION=(\w+)/m', $env, $m)) {

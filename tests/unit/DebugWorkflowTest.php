@@ -196,7 +196,8 @@ PHP;
     public function testWhyNoTraces(): void
     {
         [$exit, $output] = $this->runCmd(DebugLastCommand::class, []);
-        $this->assertSame(1, $exit);
+        // F9: empty result = exit 0, not an error.
+        $this->assertSame(0, $exit);
         $this->assertStringContainsString('No traces found', $output);
     }
 
@@ -443,7 +444,8 @@ PHP;
     public function testReplayNoTraces(): void
     {
         [$exit, $output] = $this->runCmd(ReplayCommand::class, []);
-        $this->assertSame(1, $exit);
+        // F9: empty result = exit 0, not an error.
+        $this->assertSame(0, $exit);
         $this->assertStringContainsString('No traces found', $output);
     }
 
@@ -662,7 +664,8 @@ PHP;
     public function testRegressionNoTraces(): void
     {
         [$exit, $output] = $this->runCmd(TestRegressionCommand::class, []);
-        $this->assertSame(1, $exit);
+        // F9: empty result = exit 0, not an error.
+        $this->assertSame(0, $exit);
         $this->assertStringContainsString('No traces found', $output);
     }
 

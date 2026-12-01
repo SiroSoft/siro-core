@@ -4,7 +4,7 @@
 
 | Issue | Fix |
 |-------|-----|
-| Boot touched the 2 ms budget (F-B, re-score 27/11): `App::discoverPackageProviders()` `json_decode`d the whole `vendor/composer/installed.json` (323 KB) on every boot although no package declares a provider | Early return unless the literal key `"siro"` appears in the file (composer always serializes `extra.siro.providers` with that exact key, so a false negative cannot happen); boot min 1.72–1.83 ms → 0.43–0.44 ms (DoD < 2 ms met with margin). Regression tests: no-provider fixture, malformed JSON without the key, declared provider still discovered |
+| Boot touched the 2 ms budget (F-B, re-score 27/11): `App::discoverPackageProviders()` `json_decode`d the whole `vendor/composer/installed.json` (323 KB) on every boot although no package declares a provider | Early return unless the literal key `"siro"` appears in the file (composer always serializes `extra.siro.providers` with that exact key, so a false negative cannot happen); in-process re-boot min 1.72–1.83 ms → 0.39–0.57 ms (best case, warm OPcache; a fresh-process cold start is ~85–120 ms — re-measured 30 Nov 2026, PHP 8.4.28). Regression tests: no-provider fixture, malformed JSON without the key, declared provider still discovered |
 
 ## v1.5.1 — Fixed in this release
 
@@ -59,7 +59,7 @@ The following previously-listed issues were fixed in v0.35.1:
 | 30 commands missing from `help` | All 102 listed (v1.5.1) |
 | Vietnamese hardcoded messages | English |
 
-### Current Limitations (v1.5.2)
+### Current Limitations (v1.6.1)
 | Issue | Severity | Workaround |
 |-------|----------|------------|
 | `db:benchmark` SQLite-only (by design — cross-driver benchmarks aren't comparable) | Low | Compare within a driver |
@@ -68,9 +68,13 @@ The following previously-listed issues were fixed in v0.35.1:
 | `expose_php`/`X-Powered-By` not disabled by default | Low | `expose_php = Off` in php.ini |
 | Trace retention not automatic | Low | `log:cleanup --days=N` |
 | GitHub Actions checks currently informational (billing/spending limit) — verify locally; Linux/macOS CI runs not yet green | Low | `scripts/release-check.php` locally (PHPUnit + PHPStan max + composer audit) |
-| phpcs whole repo: 1 error + 15 warnings kept deliberately (see Unreleased in CHANGELOG) — 1 `MultipleClasses` in `LogReplayExecutionTest` (no PSR-4 mapping to split into), 11 `SideEffects` warnings in CLI entry-point scripts (by design: they declare + execute), 4 heredoc template lines in `MakeCrudCommand` (splitting them would change generator output) | Low | None needed |
-| Code coverage baseline not re-measured since v0.40.0 (2026-08-20); no xdebug/pcov driver on this machine as of 2026-11-28 | Low | See COVERAGE.md; current gate metric is 22,462 tests / 41,090 assertions, 0 failures |
+| phpcs whole repo: 22 errors + 25 warnings (measured 30 Nov 2026 on the post-v1.6.1 fix round; v1.6.1 base was 23 errors + 28 warnings — net −1 error / −3 warnings). The round's files contribute only 2 deliberate `MultipleClasses` errors — test doubles `Post161CountingJob` (`Post161QueueTest`) and `Post161ItemModel` (`Post161CoreTest`), kept in-file for the same reason as `LogReplayExecutionTest` below (no PSR-4 mapping to split into). Deliberate pre-existing items: 1 `MultipleClasses` in `LogReplayExecutionTest`, 11 `SideEffects` warnings in CLI entry-point scripts (by design: they declare + execute), 4 heredoc template lines in `MakeCrudCommand` (splitting them would change generator output) | Low | None needed |
+| Code coverage baseline not re-measured since v0.40.0 (2026-08-20); no xdebug/pcov driver on this machine as of 2026-11-28 | Low | See COVERAGE.md; current gate metric is 23,279 tests / 45,163 assertions, 0 failures (verified gate on the post-v1.6.1 fix round, unreleased, 30 Nov 2026) |
 | `scripts/soak-harness.php`: `--port=N` has no effect on the health-check/workers (the base URL is built from the default port 18080 before argv is parsed) | Low | Run on the default port |
+| Gate `before()` hook signature (audit #2 L11): passing the ability name first (`$hook($ability, $user, ...$args)`) would break every existing `($user, ...$args)` hook on the stable track — needs a BC break, deferred to a major version | Low | No workaround in 1.x |
+| `select()`/`groupBy()` raw restriction (audit #2 L13): restricting to `RawExpression`/explicit raw would break callers passing function-like strings (`COUNT(*)`, `DATE_FORMAT(...)`) — needs a BC break, deferred to a major version | Low | No workaround in 1.x |
+| `QueryBuilder::having()` accepts an array value and binds it verbatim (same silent shape audit #2 L14-1 fixed for `where()`); 1-line follow-up, not fixed in the post-v1.6.1 round | Low | Use `havingRaw()` / pass a scalar |
+| `Route` configurator held across boot (post-v1.6.1 H8): a configurator returned by a pre-boot `Route::get(...)` call holds the throwaway router (readonly), so `->middleware()` / `->where()` / `->cache()` chained onto it after boot apply to the cleared throwaway and are lost — only `->name()` still works | Low | Chain attributes immediately when registering; do not hold a configurator across `App::boot()` |
 
 ---
 
@@ -90,7 +94,9 @@ Siro uses QueryBuilder + Model. Full Eloquem ORM not available.
 
 CLI debugging only. No GUI like Laravel Telescope.
 
-**Why**: Keep zero JS dependencies, framework under 25k lines.
+**Why**: Keep zero JS dependencies, framework over 66,000 PHP lines
+(66,057 lines across 327 files, repo root excluding `vendor/` and `tests/`,
+measured 30 Nov 2026).
 
 **Workaround**: `log:trace`, `log:replay`, `debug:last`, `why`
 

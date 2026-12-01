@@ -148,6 +148,13 @@ php siro make:apikey "External App" read,write 365
 php siro make:oauth-client "Mobile App" --public --redirect-uri=myapp://callback --grants=authorization_code --scopes=read,write
 ```
 
+> Generator names are validated before they are used: a `make:*` name
+> containing a path separator, `..` or a NUL byte is rejected
+> (exit 1, nothing written) instead of being silently mangled into a
+> different class name. `make:openapi` / `make:postman --output=`
+> refuses to write outside the project root and refuses to overwrite
+> an existing file unless `--force` is passed.
+
 ### `make:auth` — the 4 migrations it creates
 
 `make:auth` scaffolds the auth system **and** the database tables it
@@ -248,6 +255,20 @@ php siro log:slow --min=500                # Requests slower than 500ms
 php siro log:stats --days=30               # Stats for last 30 days
 ```
 
+> `log:stats` and `log:tail` read the structured request traces in
+> `storage/logs/traces/` — the same source `log:top`, `log:export`,
+> `trace:list`, `debug:last` and `replay` use — so every log command
+> agrees about the same traffic. (Previously they read only the daily
+> text logs in `storage/logs/daily/`, which `api:test` never writes.)
+>
+> Empty result = success: `trace:list`, `log:tail`, `debug:last`,
+> `replay`, `test:regression` and `db:why --slow` exit **0** when
+> there is nothing to show. "No data" is not an error.
+>
+> `log:replay` never auto-registers a user on a 401 by default. Pass
+> `--allow-register` to let it register a replay user on the target
+> server; the password is random per run and printed once.
+
 ---
 
 ## Test (4 commands)
@@ -317,8 +338,7 @@ php siro schedule:list                    # Show tasks, cron expression, next ru
 > Job timeouts: `Queue::push(..., timeout: N)` has a **minimum of 30 seconds** —
 > smaller values are raised to 30, so the worker's claim lock (which lasts for
 > the timeout) outlives a single attempt and the job is not immediately
-> re-picked by another worker. The timeout is a claim/deadline hint, not a
-> hard interrupt of a running job.
+> re-picked by another worker. The timeout is enforced: with the pcntl extension available the running job is interrupted by SIGALRM when it expires; without pcntl the deadline is checked after the job and an overrun is logged as a warning.
 
 ---
 
@@ -326,9 +346,9 @@ php siro schedule:list                    # Show tasks, cron expression, next ru
 
 | Command | Description | Usage |
 |---|---|---|
-| `serve` | Start PHP built-in development server | `php siro serve [--port=8080]` |
+| `serve` | Start PHP built-in development server | `php siro serve [--port=8080] [--host=127.0.0.1]` |
 | `frankenphp:serve` | Start FrankenPHP production server | `php siro frankenphp:serve [--docker] [--port=80] [--docker-port=]` |
-| `live` | Live-reload dev server with file watcher | `php siro live [--port=9090]` |
+| `live` | Live-reload dev server with file watcher | `php siro live [--port=9090] [--host=127.0.0.1]` |
 | `deploy` | Deploy application | `php siro deploy [env] [--init] [--list]` |
 | `storage:link` | Create public/storage symlink | `php siro storage:link` |
 
@@ -340,6 +360,12 @@ php siro frankenphp:serve --docker        # FrankenPHP in Docker
 php siro live --port=9090                 # Hot-reload server
 php siro deploy --init                    # First-time deploy setup
 ```
+
+> `serve` and `live` bind `127.0.0.1` by default, so the server is
+> reachable at `http://127.0.0.1:<port>` (and from tools like
+> `api:test`). Previously they bound `localhost`, which resolved to
+> IPv6-only (`[::1]`) on this stack and was unreachable over
+> `127.0.0.1`. Pass `--host=0.0.0.0` explicitly for LAN access.
 
 ---
 

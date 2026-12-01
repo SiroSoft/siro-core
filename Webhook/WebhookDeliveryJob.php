@@ -61,12 +61,21 @@ final class WebhookDeliveryJob implements QueueInterface
 
         $signature = WebhookSigner::sign($json, $secret);
 
+        // Http's timeout is process-global: save the previous value and
+        // restore it in finally (M7) — the old code set the timeout and
+        // never restored it, leaking the webhook timeout into every
+        // later Http call in the worker process.
+        $previousTimeout = Http::getTimeout();
         Http::timeout(max(1, $timeout));
-        $response = Http::post($url, $json, [
-            'Content-Type' => 'application/json',
-            WebhookSigner::HEADER => $signature,
-            'X-Siro-Event' => $event,
-        ]);
+        try {
+            $response = Http::post($url, $json, [
+                'Content-Type' => 'application/json',
+                WebhookSigner::HEADER => $signature,
+                'X-Siro-Event' => $event,
+            ]);
+        } finally {
+            Http::timeout($previousTimeout);
+        }
 
         if (!$response->ok()) {
             throw new RuntimeException(

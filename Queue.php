@@ -302,8 +302,10 @@ final class Queue
      * @param int $maxAttempts Maximum retry attempts (default 3)
      * @param int $timeout Max execution time in seconds (default 120).
      *   Minimum 30 seconds: smaller values are raised to 30 (see MIN_TIMEOUT).
-     *   The timeout is a claim/deadline hint, not a hard interrupt — a
-     *   running job is not stopped mid-execution when it expires.
+     *   The timeout is enforced (see executeWithTimeout()): with the pcntl
+     *   extension available the running job is interrupted by SIGALRM when
+     *   it expires; without pcntl the deadline is checked after the job
+     *   and an overrun is logged as a warning instead.
      */
     public static function push(
         string $job,
@@ -425,6 +427,28 @@ final class Queue
         try {
             $rowData = is_string($row['data'] ?? null) ? $row['data'] : '[]';
             $decodedData = json_decode($rowData, true);
+            if (is_array($decodedData) && $decodedData !== [] && array_is_list($decodedData)) {
+                // A job payload must be an object: a non-empty JSON array
+                // (e.g. [1,2,3]) is malformed. Dead-letter it immediately
+                // (failed_jobs row, job row deleted) instead of running
+                // the job with list data and retrying until max attempts
+                // (audit G2, same hole as the Redis work() path). Empty
+                // '[]' is the normal encoding of empty job data and
+                // still runs.
+                $arrayError = 'Malformed queue payload: JSON array — a job payload must be an object';
+                Logger::error($arrayError);
+                Database::execute(
+                    "INSERT INTO failed_jobs (job, data, error, failed_at) VALUES (:job, :data, :error, :failed_at)",
+                    [
+                        'job' => $row['job'],
+                        'data' => $rowData,
+                        'error' => $arrayError,
+                        'failed_at' => date('Y-m-d H:i:s'),
+                    ]
+                );
+                Database::execute("DELETE FROM jobs WHERE id = :id", ['id' => $row['id']]);
+                return true;
+            }
             /** @var array<string, mixed> $jobData */
             $jobData = is_array($decodedData) ? $decodedData : [];
             $timeoutVal = isset($row['timeout']) && is_numeric($row['timeout']) ? (int) $row['timeout'] :
@@ -507,30 +531,19 @@ final class Queue
         }
 
         $decoded = json_decode($raw, true);
-        if (!is_array($decoded)) {
-            // Malformed payload: never silently drop it. Log loudly, record
-            // it in failed_jobs for inspection, and keep the raw bytes on a
-            // dead-letter list so nothing is lost. A payload was consumed,
-            // so this is not an empty queue — report true.
-            Logger::error(
-                'Malformed queue payload: invalid JSON — moved to dead-letter queue ' .
-                'siro:queue:default:dead'
-            );
-            try {
-                Database::execute(
-                    "INSERT INTO failed_jobs (job, data, error, failed_at) VALUES (:job, :data, :error, :failed_at)",
-                    [
-                        'job' => '',
-                        'data' => $raw,
-                        'error' => 'Malformed queue payload: invalid JSON',
-                        'failed_at' => date('Y-m-d H:i:s'),
-                    ]
-                );
-            } catch (Throwable) {
-                // Redis-only workers may have no database/failed_jobs table;
-                // the dead-letter key below remains the durable record.
-            }
-            $redis->deadLetter('default', $raw);
+        if (!is_array($decoded) || array_is_list($decoded)) {
+            // Malformed payload: never silently drop it. A job payload
+            // must be a JSON object; a JSON array (e.g. [1,2,3]) is valid
+            // JSON but not a job, so it is dead-lettered immediately
+            // instead of being retried until max attempts (audit G2).
+            // Log loudly, record it in failed_jobs for inspection, and
+            // keep the raw bytes on a dead-letter list so nothing is
+            // lost. A payload was consumed, so this is not an empty
+            // queue — report true.
+            $reason = !is_array($decoded)
+                ? 'Malformed queue payload: invalid JSON'
+                : 'Malformed queue payload: JSON array — a job payload must be an object';
+            self::deadLetterPayload($redis, $raw, $reason);
             return true;
         }
 
@@ -603,6 +616,32 @@ final class Queue
     }
 
     /**
+     * Dead-letter a Redis payload that can never be processed: log loudly,
+     * record it in failed_jobs for inspection (when a database is
+     * available), and keep the raw bytes on the dead-letter list so
+     * nothing is lost.
+     */
+    private static function deadLetterPayload(RedisQueueDriver $redis, string $raw, string $error): void
+    {
+        Logger::error($error . ' — moved to dead-letter queue siro:queue:default:dead');
+        try {
+            Database::execute(
+                "INSERT INTO failed_jobs (job, data, error, failed_at) VALUES (:job, :data, :error, :failed_at)",
+                [
+                    'job' => '',
+                    'data' => $raw,
+                    'error' => $error,
+                    'failed_at' => date('Y-m-d H:i:s'),
+                ]
+            );
+        } catch (Throwable) {
+            // Redis-only workers may have no database/failed_jobs table;
+            // the dead-letter key below remains the durable record.
+        }
+        $redis->deadLetter('default', $raw);
+    }
+
+    /**
      * Calculate exponential backoff seconds based on attempt number.
      * Attempt 1: 5s, 2: 10s, 3: 20s, etc. Max 300s (5 min).
      */
@@ -612,8 +651,28 @@ final class Queue
     }
 
     /**
-     * Execute a callable with a timeout check.
-     * Uses set_time_limit() and periodic time checks within the execution.
+     * Execute a callable with a timeout.
+     *
+     * When the pcntl extension is available, the timeout is a hard
+     * interrupt: SIGALRM is armed for the remaining time and its handler
+     * throws a RuntimeException, so an over-running job is stopped
+     * mid-execution instead of running to completion. Previously the
+     * deadline was checked once before the call and set_time_limit()
+     * was skipped because CLI max_execution_time is 0, so the timeout
+     * was never enforced at all (audit M16). The previous SIGALRM
+     * handler and the async-signals setting are restored afterwards,
+     * and the alarm is always cancelled, so no alarm leaks into the
+     * caller.
+     *
+     * When pcntl is unavailable (e.g. Windows, or the pcntl functions
+     * are disabled), the job runs to completion and the deadline is
+     * checked afterwards: an overrun is logged as a warning, but the
+     * job's result stands — failing it after the fact would only cause
+     * a retry of already-completed work.
+     *
+     * Nested calls reset the alarm: the inner call wins, and the outer
+     * call's alarm is not re-armed when the inner call returns.
+     *
      * Throws RuntimeException if execution exceeds maxExecTime.
      */
     private static function executeWithTimeout(callable $fn, int $maxExecTime): void
@@ -627,7 +686,48 @@ final class Queue
             @set_time_limit($remaining);
         }
 
-        $fn();
+        if (!self::isPcntlTimeoutAvailable()) {
+            $fn();
+            if (time() >= $maxExecTime) {
+                Logger::warning(
+                    'Queue job timed out after ' . $remaining . 's and was not interrupted ' .
+                    '(pcntl unavailable): job ran to completion.'
+                );
+            }
+            return;
+        }
+
+        $previousHandler = pcntl_signal_get_handler(SIGALRM);
+        $previousAsync = pcntl_async_signals(true);
+        pcntl_signal(SIGALRM, static function () use ($remaining): void {
+            throw new \RuntimeException('Queue job timed out after ' . $remaining . 's');
+        });
+        pcntl_alarm($remaining);
+        try {
+            $fn();
+        } finally {
+            pcntl_alarm(0);
+            // get_handler() returns an int constant (SIG_DFL/SIG_IGN) or
+            // a callable (a closure, an array callable, or a string
+            // function name) — both are valid handlers for pcntl_signal().
+            /** @var callable|int $restoreHandler */
+            $restoreHandler = $previousHandler;
+            pcntl_signal(SIGALRM, $restoreHandler);
+            pcntl_async_signals($previousAsync);
+        }
+    }
+
+    /**
+     * Whether the pcntl-based timeout interrupt is available. Checked via
+     * function_exists() (not extension_loaded()) so a php.ini
+     * disable_functions list is honoured too.
+     */
+    private static function isPcntlTimeoutAvailable(): bool
+    {
+        return function_exists('pcntl_alarm')
+            && function_exists('pcntl_signal')
+            && function_exists('pcntl_async_signals')
+            && function_exists('pcntl_signal_get_handler');
     }
 
     /**

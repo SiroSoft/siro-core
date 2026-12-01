@@ -63,51 +63,58 @@ public function store(Request $request): Response
 
 ## Available Rules
 
-> **What this table promises is what the code enforces — read the
-> "Actually enforced" notes.** Several rule names are accepted in a
-> rule string but have no check behind them (they pass silently), and
-> a few implemented rules are narrower than their names suggest. This
-> is the current behaviour; implementing the missing rules is tracked
-> work, not something this table may promise in advance. Unknown rule
-> names are silently ignored — a typo in a rule string never errors.
+> **What this table promises is what the code enforces.** Every rule
+> listed here is implemented, and an unknown rule name throws
+> `InvalidArgumentException` instead of passing silently — a typo in
+> a rule string is a programmer error, not a skipped check. (Empty
+> rule segments, e.g. from a trailing `|`, are ignored.)
 
 | Rule        | Description                                                 |
 |-------------|-------------------------------------------------------------|
-| `required`  | Field must be present and not `null` / empty string (after trimming). **Empty arrays, `false`, and `0` pass** — only `null` and `''` fail. |
+| `required`  | Field must be present and not `null` / empty string (after trimming) / **empty array**. `false` and `0` still pass. |
 | `nullable`  | Allow null/empty values (skips other rules when null)       |
 | `email`     | Must be a valid email address (`filter_var`, `FILTER_VALIDATE_EMAIL`) |
 | `numeric`   | Must be numeric (`is_numeric`)                              |
-| `integer`   | Must pass `filter_var(..., FILTER_VALIDATE_INT)`. Accepts integers and integer-like strings, **and booleans (`true` passes as `1`)**; rejects non-numeric strings. |
-| `date`      | Must be `strtotime`-parsable (or a positive timestamp). **Impossible calendar dates pass** — `2026-02-30` is normalised to 2026-03-02 and accepted. Unparsable strings fail. |
+| `integer`   | Must be a real integer or an integer-like string. **Booleans and floats are rejected** — `true` no longer passes as `1`, and `1.0` no longer passes as an integer. |
+| `string`    | Must be a string (`is_string`); integers, floats and booleans fail. |
+| `array`     | Must be an array (`is_array`). |
+| `boolean`   | Must be `true`/`false`, `1`/`0`, or `'1'`/`'0'`/`'true'`/`'false'`. `'yes'`, `'no'`, `'on'`, `'off'`, `2`, … fail. |
+| `date`      | Must be a real calendar date in strict ISO form: `Y-m-d` or `Y-m-d H:i:s`. Relative strings (`'tomorrow'`), bare timestamps (`1`) and impossible dates (`2026-02-30`) fail. |
 | `url`       | Must be a valid URL                                         |
 | `file`      | Must be a valid uploaded file (`UploadedFile` + `isValid()`) |
-| `image`     | **Not implemented — silently ignored.** There is no MIME or extension check; any value passes. Do not rely on it to reject non-images. |
-| `array`     | **Not implemented as a type check — silently ignored for non-array values.** A string or integer passes. Its only effect is as an opt-in: a non-empty array value is otherwise rejected for scalar rules, and listing `array` allows it through. |
-| `boolean`   | **Not implemented — silently ignored.** Any value passes (`'yes'`, `1`, `'no'`, …). |
-| `min:N`     | Minimum length/ value/ file size in KB                       |
-| `max:N`     | Maximum length/ value/ file size in KB                       |
+| `image`     | Must be a valid uploaded image file: `UploadedFile::isImage()` cross-checks the claimed extension against the detected MIME type (`jpeg`/`png`/`gif`/`webp`). Non-file values and non-image files fail. |
+| `min:N`     | Minimum length / value / file size in KB. **Uniform rule:** numeric values and numeric strings compare numerically; non-numeric strings compare by (trimmed) length. Booleans always fail. |
+| `max:N`     | Maximum length / value / file size in KB — same uniform rule as `min`. (A field literally named `phone` is no longer special-cased to length: digit-only phone strings compare numerically, so use `regex` for phone length.) |
 | `confirmed` | Field must match `{field}_confirmation`                     |
 | `in:a,b,c`  | Value must be one of the comma-separated list               |
-| `regex:/pattern/` | Must match the given regular expression             |
+| `regex:/pattern/` | Must match the given regular expression. An uncompilable pattern is a validation failure, never a raw PHP warning. |
 | `unique:table,column` | Value must not exist in the database table      |
 | `exists:table,column` | Value must exist in the database table           |
-| `required_if:field,value` | Required when another field equals a value — **compared strictly (`===`) against the string in the rule**, so `required_if:flag,1` fires only when the other field is the string `'1'`, not the integer `1` or boolean `true`. |
+| `required_if:field,value` | Required when another field equals a value — compared strictly, **plus loose numeric equivalence**, so `required_if:flag,1` fires for the integer `1` and float `1.0` (e.g. JSON-decoded) as well as the string `'1'`. |
 
-### Known limitations (current behaviour, not bugs to work around silently)
+### Wildcard rules
 
-- `image`, `array`, and `boolean` have **no validation strategy** in
-  `Validator.php` — they are accepted in a rule string and do nothing.
-  Use `file` for uploaded-file checks, and a custom rule
-  (`Validator::extend()`) or an explicit type check for image / array /
-  boolean requirements until these rules are implemented.
-- An **unknown rule name is silently ignored** (`'frobnicate'` passes
-  any value). There is no "unknown rule" error — double-check rule
-  names, because a typo means no validation at all for that rule.
-- `required` does not reject empty arrays or `false`; `date` does not
-  reject impossible calendar dates; `integer` accepts booleans.
-  If your endpoint needs those rejections, add an explicit check
-  (custom rule or controller-level guard) rather than relying on the
-  rule name.
+| Rule pattern | Description |
+|---|---|
+| `tags.*` | Every element of the `tags` array is validated against the rule. A non-array `tags` value fails; a missing `tags` field is skipped (give `tags` its own rule if it is required). |
+| `items.*.product_id` | The nested field is validated for every element of `items`. **A non-array element fails** (reported on `items.N`) instead of being skipped. |
+
+### Known limitations (current behaviour)
+
+- `image` accepts a value only when it is a real uploaded image:
+  `UploadedFile::isImage()` requires `isValid()`, which in turn
+  requires `is_uploaded_file()` — so a positive `image` pass can
+  only happen for a genuine HTTP upload, not for a file assembled
+  in a test. Negative cases (non-file values, non-image files) are
+  covered by tests.
+- `date` accepts only `Y-m-d` and `Y-m-d H:i:s`. Other formats
+  (`d/m/Y`, RFC strings, …) fail even when they describe a real
+  date — extend the format list deliberately, not by falling back
+  to `strtotime()`.
+- `pdf` / `extensions` are **not** `Validator` rules: they are
+  handled by `Request::validateFile()` only. Using them in a
+  `Validator::make()` / `$request->validate()` rule string throws
+  (unknown rule).
 
 ### Rule Examples
 
@@ -140,9 +147,7 @@ $rules = [
     'coupon_code' => 'required_if:has_coupon,yes',
 
     // File uploads
-    // NOTE: `image` is not implemented (see "Available Rules") — the
-    // `file` rule below is the only check that runs here.
-    'avatar' => 'required|file|image|max:2048', // 2 MB max — `image` is a no-op today
+    'avatar' => 'required|file|image|max:2048', // 2 MB max — `image` checks extension vs MIME
     'document' => 'nullable|file|max:10240',    // 10 MB max
 ];
 ```
@@ -159,9 +164,7 @@ $rules = [
 
 - `min` / `max` on files refer to **kilobytes**
 - `file` checks the value is a valid `UploadedFile`
-- `image` is **not implemented** — there is no MIME-type check behind
-  it, so it must not be relied on to reject non-images (see "Available
-  Rules" / "Known limitations")
+- `image` checks the value is a valid uploaded image (`UploadedFile::isImage()` — extension cross-checked against the detected MIME type, `jpeg`/`png`/`gif`/`webp` only)
 - Files are automatically merged with body data in `$request->validate()`
 
 ---
@@ -200,7 +203,10 @@ The `validation.X` keys map to translation keys used by `Lang::get()`. Available
 | `validation.confirmed` | `:field confirmation does not match`    |
 | `validation.in`        | `:field must be one of: :values`        |
 | `validation.file`      | `:field must be a valid file`           |
-| `validation.array`     | `:field must not be an array`           |
+| `validation.image`     | `:field must be an image`               |
+| `validation.string`    | `:field must be a string`               |
+| `validation.boolean`   | `:field must be a boolean`              |
+| `validation.array`     | `:field must be an array`               |
 
 ---
 

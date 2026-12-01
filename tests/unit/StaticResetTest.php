@@ -45,8 +45,11 @@ final class StaticResetTest extends TestCase
 
         Validator::resetCustomizations();
 
-        $errors = Validator::make(['x' => 'y'], ['x' => 'probe_rule']);
-        $this->assertSame([], $errors, 'Unknown rule must be ignored after reset');
+        // After reset the custom rule is gone, so using it is an unknown
+        // rule — which now throws instead of being silently ignored.
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/probe_rule/');
+        Validator::make(['x' => 'y'], ['x' => 'probe_rule']);
     }
 
     public function testMetricsResetClearsSeries(): void

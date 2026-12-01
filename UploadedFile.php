@@ -22,14 +22,16 @@ final class UploadedFile
     private readonly int $size;
     private readonly int $error;
 
-    /** Whitelist of allowed extensions for upload. */
+    /** Whitelist of allowed extensions for upload. SVG is NOT allowed:
+     * an uploaded SVG is served as image/svg+xml and can carry script
+     * (stored XSS) — sanitising SVG correctly needs a real sanitiser
+     * (L7). */
     private const ALLOWED_EXTENSIONS = [
         'jpg',
         'jpeg',
         'png',
         'gif',
         'webp',
-        'svg',
         'pdf',
         'txt',
         'csv',

@@ -151,7 +151,10 @@ PHP);
     /** @return array<string, mixed> */
     private function runOpenApi(array $extraArgs): array
     {
-        [$exit, $output] = $this->runCmd(array_merge(['siro', 'make:openapi'], $extraArgs));
+        // R1C-N7: regenerating the spec overwrites the existing file, so
+        // these filter/host/flow tests (which regenerate several times
+        // per test) pass --force explicitly.
+        [$exit, $output] = $this->runCmd(array_merge(['siro', 'make:openapi', '--force'], $extraArgs));
         $this->assertSame(0, $exit, 'make:openapi should exit 0: ' . $output);
         $specFile = $this->tempDir . '/docs/openapi/openapi.json';
         $this->assertFileExists($specFile, 'openapi.json should be generated');
@@ -433,7 +436,9 @@ PHP);
     /** @return array<string, mixed> */
     private function runPostman(array $extraArgs): array
     {
-        [$exit, $output] = $this->runCmd(array_merge(['siro', 'make:postman'], $extraArgs));
+        // R1C-N7: see runOpenApi() — regenerating the collection
+        // overwrites the existing file, so pass --force explicitly.
+        [$exit, $output] = $this->runCmd(array_merge(['siro', 'make:postman', '--force'], $extraArgs));
         $this->assertSame(0, $exit, 'make:postman should exit 0: ' . $output);
         $collectionFile = $this->tempDir . '/docs/postman/collection.json';
         $this->assertFileExists($collectionFile, 'collection.json should be generated');

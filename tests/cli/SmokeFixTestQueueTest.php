@@ -464,9 +464,19 @@ XML);
     }
 
     /**
-     * Start a long-running command via the Console runner, assert it is
-     * still running after $settleSeconds, SIGTERM it, and assert it exits
-     * 0 within $waitSeconds. Returns the child PIDs seen before SIGTERM.
+     * Start a long-running command via the Console runner, wait until it
+     * is READY to receive SIGTERM, SIGTERM it, and assert it exits 0
+     * within $waitSeconds. Returns the child PIDs seen before SIGTERM.
+     *
+     * Readiness (not a fixed sleep): a fixed settle sleep raced under
+     * load — SIGTERM sent while PHP/App was still booting, before
+     * Console::run() installs its SIGTERM handler, kills the process
+     * with -1 instead of exit 0 (gate flakes, 30 Nov 2026). The ready
+     * marker is log output from the command itself, which only happens
+     * after Console::run(); $minChildren waits for forked workers,
+     * which only exist after the parent installed its own handler.
+     * Polling returns as soon as ready (usually < 1s); the timeout
+     * fails loudly instead of silently signalling a half-booted process.
      *
      * @param list<string> $args
      * @return list<int>
@@ -474,9 +484,11 @@ XML);
     private function startAssertRunningThenSigterm(
         string $project,
         array $args,
-        int $settleSeconds = 2,
         int $waitSeconds = 5,
-        ?string $runnerPath = null
+        ?string $runnerPath = null,
+        string $readyMarker = '',
+        int $minChildren = 0,
+        int $readyTimeoutSeconds = 20
     ): array {
         $runner = $runnerPath ?? $this->writeRunner($project);
         $log = $project . '/daemon.log';
@@ -488,7 +500,28 @@ XML);
         $proc = proc_open(array_merge([PHP_BINARY, $runner, $project], $args), $descriptors, $pipes);
         $this->assertIsResource($proc, 'failed to start subprocess: ' . implode(' ', $args));
         try {
-            sleep($settleSeconds);
+            $deadline = time() + $readyTimeoutSeconds;
+            $ready = false;
+            do {
+                $status = proc_get_status($proc);
+                $this->assertTrue(
+                    $status['running'],
+                    'process died before becoming ready: ' . implode(' ', $args)
+                );
+                $logContent = is_file($log) ? (string) file_get_contents($log) : '';
+                $markerOk = $readyMarker === '' || str_contains($logContent, $readyMarker);
+                $childrenOk = $minChildren === 0
+                    || count($this->childPids((int) $status['pid'])) >= $minChildren;
+                if ($markerOk && $childrenOk) {
+                    $ready = true;
+                    break;
+                }
+                usleep(200000);
+            } while (time() < $deadline);
+            $this->assertTrue(
+                $ready,
+                'process never became ready within ' . $readyTimeoutSeconds . 's: ' . implode(' ', $args)
+            );
             $status = proc_get_status($proc);
             $this->assertTrue($status['running'], 'process must still be running after settle: ' . implode(' ', $args));
             $parentPid = (int) $status['pid'];
@@ -536,20 +569,36 @@ XML);
 
     private function assertPidDead(int $pid): void
     {
-        $alive = false;
-        if (function_exists('posix_kill')) {
-            $alive = posix_kill($pid, 0);
-        } else {
-            exec('kill -0 ' . $pid . ' 2>/dev/null', $o, $code);
-            $alive = $code === 0;
-        }
-        $this->assertFalse($alive, "PID {$pid} must be dead (no orphan worker)");
+        // The parent exits first; a child needs a moment to die under
+        // load. Poll instead of a single immediate check (was a load
+        // flake: the child was still shutting down when checked).
+        $deadline = time() + 5;
+        do {
+            $alive = false;
+            if (function_exists('posix_kill')) {
+                $alive = posix_kill($pid, 0);
+            } else {
+                exec('kill -0 ' . $pid . ' 2>/dev/null', $o, $code);
+                $alive = $code === 0;
+            }
+            if (!$alive) {
+                return;
+            }
+            usleep(100000);
+        } while (time() < $deadline);
+        $this->assertFalse(true, "PID {$pid} must be dead (no orphan worker)");
     }
 
     public function testQueueDaemonWorkersOneStaysAliveAndStopsOnSigterm(): void
     {
         $project = $this->makeQueueProject();
-        $this->startAssertRunningThenSigterm($project, ['queue:work', '--daemon', '--sleep=1']);
+        $this->startAssertRunningThenSigterm(
+            $project,
+            ['queue:work', '--daemon', '--sleep=1'],
+            5,
+            null,
+            'Queue worker started'
+        );
         $this->assertStringContainsString('Daemon stopped.', (string) file_get_contents($project . '/daemon.log'));
     }
 
@@ -558,7 +607,11 @@ XML);
         $project = $this->makeQueueProject();
         $children = $this->startAssertRunningThenSigterm(
             $project,
-            ['queue:work', '--daemon', '--workers=2', '--sleep=1']
+            ['queue:work', '--daemon', '--workers=2', '--sleep=1'],
+            5,
+            null,
+            'Queue worker started',
+            2
         );
         $this->assertCount(2, $children, 'daemon --workers=2 must fork exactly 2 children');
         foreach ($children as $child) {
@@ -590,7 +643,7 @@ XML);
     {
         $project = $this->makeQueueProject();
         $runner = $this->writeWorkAllRunner($project);
-        $children = $this->startAssertRunningThenSigterm($project, [], 2, 5, $runner);
+        $children = $this->startAssertRunningThenSigterm($project, [], 5, $runner, '', 2);
         $this->assertCount(2, $children, 'workAll(2) must fork exactly 2 children');
         foreach ($children as $child) {
             $this->assertPidDead($child);
@@ -600,7 +653,13 @@ XML);
     public function testApiTestWatchStopsOnSigterm(): void
     {
         $project = $this->makeApiProject();
-        $this->startAssertRunningThenSigterm($project, ['api:test', 'GET', '/health/live', '--watch']);
+        $this->startAssertRunningThenSigterm(
+            $project,
+            ['api:test', 'GET', '/health/live', '--watch'],
+            5,
+            null,
+            'Watching for changes...'
+        );
     }
 
     public function testApiTestWebhookStopsOnSigterm(): void
@@ -608,7 +667,10 @@ XML);
         $project = $this->makeApiProject();
         $this->startAssertRunningThenSigterm(
             $project,
-            ['api:test', 'GET', '/health/live', '--webhook', '--port=18133']
+            ['api:test', 'GET', '/health/live', '--webhook', '--port=18133'],
+            5,
+            null,
+            'Webhook listener on'
         );
     }
 }

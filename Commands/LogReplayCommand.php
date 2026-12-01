@@ -23,6 +23,8 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
     /** @var \Closure(string): string|null */
     private ?\Closure $inputProvider;
     private bool $curlMissing;
+    // L15: auto-register is OFF unless the operator passes --allow-register.
+    private bool $allowRegister = false;
 
     public function __construct(
         private readonly string $basePath,
@@ -144,6 +146,11 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
                 return $console->run($testArgs);
             } elseif ($arg === '--auth') {
                 $authMode = true;
+            } elseif ($arg === '--allow-register') {
+                // L15: explicit opt-in to auto-register a replay user on
+                // 401 (random per-run password, printed once). Off by
+                // default — replay must never create accounts silently.
+                $this->allowRegister = true;
             } elseif (str_starts_with($arg, '--as=')) {
                 $asUser = substr($arg, 5);
             }
@@ -163,6 +170,8 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('  --diff            Compare before/after responses');
             $this->write('  --auth            Auto-refresh auth before replay');
             $this->write('  --as=email        Login as user before replay');
+            $this->write('  --allow-register  Allow auto-registering a replay user on 401');
+            $this->write('                      (random password, printed once)');
             $this->write('  --https           Use https:// instead of http://');
             $this->write('  --http            Force http:// (default)');
             $this->write('  --insecure        Skip SSL verification (self-signed certs)');
@@ -606,7 +615,13 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
                 }
             }
             if (!$hasAnyHeader) {
-                $this->write('  Headers: (none captured â€” enable APP_DEBUG=true)');
+                // F12: the hint must reflect reality — when APP_DEBUG is
+                // already on, the trace simply captured no headers; only
+                // suggest enabling it when it is actually off.
+                $debugOn = \Siro\Core\Env::bool('APP_DEBUG', false);
+                $this->write($debugOn
+                    ? '  Headers: (no headers captured in this trace)'
+                    : '  Headers: (none captured — enable APP_DEBUG=true)');
             }
             // Show body
             $hasBody = $body !== '' && $body !== '{}' && $body !== '[]';
@@ -1538,11 +1553,15 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
             $this->warn("ADMIN_EMAIL and ADMIN_PASSWORD not set in .env. Auto-auth requires explicit credentials.");
         }
 
-        // 3) Register a new user via API (last resort â€” dev only)
+        // 3) Register a new user via API (last resort — dev only).
+        // L15: NO auto-register by default — only with an explicit
+        // --allow-register flag, using a random per-run password printed
+        // once. The old hardcoded password registered a real
+        // account with a publicly-known password on the target host.
         $isLocal = !in_array((string) getenv('APP_ENV'), ['production', 'prod', 'staging'], true);
-        if ($isLocal) {
+        if ($isLocal && $this->allowRegister) {
             $email = 'replay-' . bin2hex(random_bytes(4)) . '@siro.local';
-            $password = 'siro-replay-123';
+            $password = bin2hex(random_bytes(16));
             $regBody = json_encode([
                 'name' => 'Replay User',
                 $cfg['email_field'] => $email,
@@ -1567,6 +1586,12 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
                     if ($regStatus >= 200 && $regStatus < 300) {
                         $newToken = $this->login($host, $email, $password);
                         if ($newToken !== null) {
+                            // Print the random password ONCE so the operator
+                            // can reuse the account; it is never stored.
+                            $this->write(
+                                '  🔑 Auto-registered replay user ' . $email . ' — password: ' . $password .
+                                ' (shown once)'
+                            );
                             return ['token' => $newToken, 'strategy' => 'register_new'];
                         }
                     }
@@ -1646,39 +1671,17 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
     /**
      * Validate a replay target host string. Prevents SSRF / URL-breaking
      * injection from tampered trace files.
+     *
+     * Delegates to the shared replay-host validator in CommandSupport
+     * (R1A-note-2): private/local hosts are ALLOWED for replay (localhost
+     * is the point of replay), but encoded IP literals curl would resolve
+     * differently from the string the operator sees (hex `0x7f000001`,
+     * octal `0177.0.0.1`, short forms `127.1`, single numbers) are
+     * rejected, as are malformed hosts and out-of-range ports.
      */
     public static function isValidHost(string $host): bool
     {
-        if ($host === '') {
-            return false;
-        }
-        // host[:port] or [ipv6]:port â€” letters, digits, dots, dashes, colons, brackets
-        if (!preg_match('/^[A-Za-z0-9.\-\[\]:]+$/', $host)) {
-            return false;
-        }
-        // Port must be numeric and in range
-        $hostPart = $host;
-        $port = 0;
-        if (str_starts_with($host, '[')) {
-            // IPv6: [::1]:8080
-            if (preg_match('/^\[[0-9A-Fa-f:.]+\](?::(\d+))?$/', $host, $m)) {
-                $port = isset($m[1]) ? (int) $m[1] : 0;
-                return $port === 0 || ($port >= 1 && $port <= 65535);
-            }
-            return false;
-        }
-        if (substr_count($host, ':') === 1) {
-            [$hostPart, $portStr] = explode(':', $host, 2);
-            if (!ctype_digit($portStr)) {
-                return false;
-            }
-            $port = (int) $portStr;
-            if ($port < 1 || $port > 65535) {
-                return false;
-            }
-        }
-        // hostname: letters, digits, dots, dashes
-        return preg_match('/^[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?$/', $hostPart) === 1;
+        return self::isSafeReplayHost($host);
     }
 
     /**

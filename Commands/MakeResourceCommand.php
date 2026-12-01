@@ -29,6 +29,13 @@ final class MakeResourceCommand implements \Siro\Core\Commands\CommandInterface
             return 1;
         }
 
+        // R1C-N5: validate the RAW name before studly()/normalize
+        // mangling — mangling silently turned '../Evil' into 'Evil'
+        // (exit 0, file written). Safety must not rest on mangling.
+        if (!$this->requireSafeGeneratorName($name, 'Resource', 'php siro make:resource UserResource')) {
+            return 1;
+        }
+
         $class = $this->normalizeResourceClass($name);
 
         // Audit #3 R1C-C7: reject names that would emit unparseable PHP.

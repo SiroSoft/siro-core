@@ -216,9 +216,14 @@ final class AiProviderToolCallsTest extends TestCase
             $calls[0]['payload']['tools']
         );
         $this->assertSame('', $result['content']);
-        $this->assertSame(
-            [['id' => 'read_time', 'name' => 'read_time', 'arguments' => ['zone' => 'UTC']]],
-            $result['tool_calls']
-        );
+        // Post-v1.6.1 (R3B-N12): Gemini carries no per-call id, so the
+        // provider generates a unique one — the id is no longer the
+        // tool name (two calls to the same tool in one round used to
+        // collide on it).
+        $this->assertCount(1, $result['tool_calls']);
+        $this->assertNotSame('', $result['tool_calls'][0]['id']);
+        $this->assertNotSame('read_time', $result['tool_calls'][0]['id']);
+        $this->assertSame('read_time', $result['tool_calls'][0]['name']);
+        $this->assertSame(['zone' => 'UTC'], $result['tool_calls'][0]['arguments']);
     }
 }

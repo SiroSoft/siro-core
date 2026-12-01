@@ -75,10 +75,36 @@ final class EnvCacheLoadTest extends TestCase
         file_put_contents($this->envFile, 'FOO=bar');
 
         Env::load($this->envFile);
-        Env::cache($this->envFile);
+
+        // Post-v1.6.1 (L12): cache() itself refuses instead of writing a
+        // plaintext cache that load() would only reject afterwards.
+        $thrown = false;
+        try {
+            Env::cache($this->envFile);
+        } catch (\RuntimeException) {
+            $thrown = true;
+        }
+        $this->assertTrue($thrown, 'Env::cache() must refuse with a short APP_KEY');
+        $this->assertFileDoesNotExist(
+            $this->dir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'framework'
+                . DIRECTORY_SEPARATOR . 'env.php'
+        );
+    }
+
+    public function testLoadThrowsOnStalePlaintextCache(): void
+    {
+        // A plaintext cache left on disk by an older version is still
+        // rejected at load time (defence in depth — cache() can no longer
+        // produce one, but a stale file may exist).
+        putenv('APP_KEY=');
+        unset($_ENV['APP_KEY']);
+        file_put_contents($this->envFile, 'FOO=bar');
+        $cacheFile = $this->dir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'framework'
+            . DIRECTORY_SEPARATOR . 'env.php';
+        file_put_contents($cacheFile, '<?php exit; ?>' . json_encode(['FOO' => 'bar']));
+        touch($cacheFile, time() + 5);
 
         // Reading an unencrypted cache without a strong APP_KEY throws.
-        Env::reset();
         $this->expectException(\RuntimeException::class);
         Env::load($this->envFile);
     }
