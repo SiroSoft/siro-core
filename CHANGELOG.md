@@ -1,5 +1,16 @@
 # Changelog — siro-core
 
+## Unreleased
+
+### Fixed
+- The four public-redirector SSRF redirect-block tests in `HttpSsrfTest` now set an explicit `Http::proxy()` from the `https_proxy`/`http_proxy` environment before the request, so they run (and pass) in proxy-required environments instead of skipping as inconclusive since R1A-N1 made `Http` ignore ambient proxy variables.
+- `log:replay` auth discovery now only reads an `App\Models\User` whose file lives under the replayed project root, so a User class loaded from elsewhere in the process (e.g. another project's model or a test fixture) can no longer leak its `username`/`pass` fillable into discovery; the leaking `LogReplayExecutionTest` fixture class is removed.
+- `QueryBuilder::having()` and `orHaving()` now throw `InvalidArgumentException` for array values (`having() does not accept an array value … use havingRaw() instead`) instead of silently binding them as the string "Array" via PDO (same guard as `where()` since L14-1).
+
+### Changed
+- **BC BREAK:** `Gate::before()` hooks now receive the ability name first: `fn (string $ability, mixed $user, mixed ...$args): ?bool`. Hooks previously received `($user, ...$args)` with no ability name, so a 2-arg Laravel-style hook fataled with `ArgumentCountError` and a 1-arg hook silently received the user array. Update every hook to `($ability, $user, ...$args)`.
+- **BC BREAK:** `select()` and `groupBy()` no longer accept function-like strings or keyword column expressions as plain strings: `select('COUNT(*)')`, `select('id AS user_id')`, `select('CASE WHEN … END')` and `groupBy('YEAR(created_at)')` now throw `InvalidArgumentException`. Use `DB::raw('…')`, `selectRaw('…')`, or `groupByRaw('…')` for raw SQL. Plain column names, `*`, `table.*`, and numeric literals still work, and both methods now accept `RawExpression` arguments.
+
 ## v1.6.2 (2026-12-01)
 
 ### Fixed
