@@ -60,6 +60,7 @@ final class HttpSsrfTest extends TestCase
     {
         $this->stopServer();
         Http::allowPrivateIp(false);
+        Http::proxy(null);
         parent::tearDown();
     }
 
@@ -494,6 +495,30 @@ final class HttpSsrfTest extends TestCase
     // only a followed redirect fails hard. The loopback target never needs
     // a live server: the block throws while validating the redirect target,
     // before any connection.
+    //
+    // R1A-N1 made Http ignore ambient proxy env vars, so in a
+    // proxy-required environment (this sandbox) the Http::get() under
+    // test must be pointed at the egress proxy EXPLICITLY via
+    // Http::proxy() — otherwise the public hop dies with a transport
+    // error ('wrong version number': direct TLS to a host that only
+    // answers via the proxy) and the helper below skips as inconclusive.
+    // requireRedirector() needs no such help: its raw curl honours the
+    // ambient env vars. tearDown() resets the proxy to null.
+
+    /**
+     * Point Http at the egress proxy from the environment, so the public
+     * redirector hop is reachable in proxy-required environments.
+     * Reads https_proxy first, then http_proxy; when neither is set the
+     * request goes direct, which is correct on a machine with direct
+     * internet access.
+     */
+    private function useAmbientProxy(): void
+    {
+        $proxy = getenv('https_proxy') ?: getenv('http_proxy');
+        if (is_string($proxy) && $proxy !== '') {
+            Http::proxy($proxy);
+        }
+    }
 
     private function hasInternet(): bool
     {
@@ -578,6 +603,7 @@ final class HttpSsrfTest extends TestCase
     {
         $url = 'https://tinyurl.com/2cfu49ot';
         $this->requireRedirector($url, '127.0.0.1');
+        $this->useAmbientProxy();
         $this->assertRedirectToLoopbackBlocked(static fn () => Http::get($url));
     }
 
@@ -585,6 +611,7 @@ final class HttpSsrfTest extends TestCase
     {
         $url = 'https://postman-echo.com/redirect-to?url=' . rawurlencode('http://127.0.0.1:18905/canary');
         $this->requireRedirector($url, '127.0.0.1');
+        $this->useAmbientProxy();
         $this->assertRedirectToLoopbackBlocked(static fn () => Http::get($url));
     }
 
@@ -595,6 +622,7 @@ final class HttpSsrfTest extends TestCase
         $url = 'https://postman-echo.com/redirect-to?url=' . rawurlencode($middle);
         $this->requireRedirector($url, 'tinyurl.com');
         $this->requireRedirector($middle, '127.0.0.1');
+        $this->useAmbientProxy();
         $this->assertRedirectToLoopbackBlocked(static fn () => Http::get($url));
     }
 
@@ -602,6 +630,7 @@ final class HttpSsrfTest extends TestCase
     {
         $url = 'https://tinyurl.com/2cfu49ot';
         $this->requireRedirector($url, '127.0.0.1');
+        $this->useAmbientProxy();
         $this->assertRedirectToLoopbackBlocked(static fn () => Http::stream('GET', $url));
     }
 
