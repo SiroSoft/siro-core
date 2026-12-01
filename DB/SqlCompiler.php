@@ -128,10 +128,28 @@ final class SqlCompiler
         return implode(', ', $parts);
     }
 
+    /**
+     * Decide whether a plain column string may pass through unquoted.
+     *
+     * Since v2.0.0 (L13) a plain string is NEVER raw SQL: function-like
+     * strings (`COUNT(*)`) and keyword expressions (`id AS x`, `CASE ...`)
+     * are rejected at the select()/groupBy() entry points and must go
+     * through DB::raw() / selectRaw() / groupByRaw() as a RawExpression.
+     * Only the legitimate non-identifier forms pass through here: the
+     * internal `DISTINCT` marker from distinct(), qualified wildcards
+     * (`table.*`) and numeric literals (e.g. `SELECT 1`). Anything else is
+     * quoted as an identifier (quoteIdentifier throws on parens and
+     * illegal characters), so no string can reach the SQL verbatim.
+     */
     private function isRawColumn(string $column): bool
     {
         if ($column === '*') {
             return false;
+        }
+        // Internal DISTINCT marker from distinct(); the compiler strips it
+        // after the column loop.
+        if ($column === 'DISTINCT') {
+            return true;
         }
         // Qualified wildcard "table.*" must stay raw (don't quote the *)
         if (str_contains($column, '.*')) {
@@ -139,12 +157,6 @@ final class SqlCompiler
         }
         // Numeric literals (e.g. SELECT 1) must not be quoted as columns
         if (is_numeric($column)) {
-            return true;
-        }
-        if (str_contains($column, '(') || str_contains($column, ')')) {
-            return true;
-        }
-        if (preg_match('/\b(AS|DISTINCT|CASE|WHEN|THEN|ELSE|END)\b/i', $column)) {
             return true;
         }
         return false;
@@ -361,9 +373,10 @@ final class SqlCompiler
         foreach ($groups as $col) {
             if ($col instanceof RawExpression) {
                 $quoted[] = $col->getValue();
-            } elseif (str_contains($col, '(')) {
-                $quoted[] = $col;
             } else {
+                // Plain strings are always identifiers here: a function-like
+                // string is rejected at the groupBy() entry point, and
+                // quoteIdentifier throws on any parens that reach this far.
                 $quoted[] = $this->quoteIdentifier($col);
             }
         }
