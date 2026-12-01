@@ -136,6 +136,28 @@ final class MajorV2L13Test extends TestCase
         $this->assertStringContainsString('(SELECT MAX(total) FROM `orders`) AS `max_total`', $sql);
     }
 
+    public function testRawExpressionTriggersNoDeprecation(): void
+    {
+        // QC note N1: the L13 upgrade path directs callers to DB::raw() /
+        // selectRaw() / groupByRaw(), but constructing a RawExpression used
+        // to fire E_USER_DEPRECATED — the sanctioned path warned. Explicit
+        // raw is now the supported escape hatch, so no deprecation may fire.
+        $triggered = [];
+        set_error_handler(static function (int $errno, string $errstr) use (&$triggered): bool {
+            $triggered[] = [$errno, $errstr];
+
+            return true;
+        }, E_USER_DEPRECATED);
+        try {
+            Database::raw('COUNT(*)');
+            (new QueryBuilder('users'))->selectRaw('COUNT(*) AS total')->toSql();
+            (new QueryBuilder('orders'))->select('status')->groupByRaw('YEAR(created_at)')->toSql();
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertSame([], $triggered);
+    }
+
     public function testDistinctStillWorks(): void
     {
         $sql = (new QueryBuilder('users'))->distinct()->select('role')->toSql();
