@@ -11,7 +11,7 @@ against v0.41.x continues to work unchanged.
 
 ---
 
-## Unreleased (post-v1.6.1 fix round)
+## v1.6.1 → v1.6.2 (2026-12-01)
 
 Behaviour fixes only — no stable public API signature changes. The items
 below change behaviour that was previously broken or silently wrong; read

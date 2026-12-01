@@ -1,6 +1,6 @@
 # Changelog — siro-core
 
-## Unreleased
+## v1.6.2 (2026-12-01)
 
 ### Fixed
 - Http SSRF validation now resolves AAAA records and blocks link-local IPv6 (`fe80::/10`), the IPv6 unspecified address (`::/128`), and IPv4/IPv6 multicast ranges.
