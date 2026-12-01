@@ -103,6 +103,11 @@ over the existing `Http` client, keys are encrypted via `Encrypter`.
 | `ClientEntity` / `ScopeEntity` / `AccessTokenEntity` / `RefreshTokenEntity` / `AuthCodeEntity` / `UserEntity` | `Siro\Core\Auth\OAuth2\Entities` | — | STABLE |
 | `Encrypter` | `Siro\Core` | — | STABLE |
 | `Hash` | `Siro\Core` | — | STABLE |
+| `Gate` | `Siro\Core` | 9 | STABLE |
+
+`Gate::before()` hooks receive the ability name first: `fn (string $ability, mixed $user, mixed ...$args): ?bool`
+(return `true` to grant, `false` to veto, `null` to continue). **BC BREAK (v2.0.0):** hooks used to
+receive `($user, ...$args)` with no ability name; every hook must be updated to `($ability, $user, ...$args)`.
 
 ### Services
 

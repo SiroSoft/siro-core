@@ -16,8 +16,14 @@ namespace Siro\Core;
  *   if (Gate::denies('orders.view', $user, $order)) { ... }
  *
  * before() hooks run first and can grant (return true) or veto (return
- * false) before the ability callback; return null to continue. Typical use:
- * super-admin bypass.
+ * false) before the ability callback; return null to continue. A hook
+ * receives the ability name first, then the user and any extra arguments:
+ *   fn (string $ability, mixed $user, mixed ...$args): ?bool
+ * Typical use: super-admin bypass, or a per-ability grant:
+ *   Gate::before(fn (string $ability, mixed $user): ?bool => ($user['role'] ?? '') === 'super-admin' ? true : null);
+ *
+ * BC BREAK (v2.0.0): hooks used to receive ($user, ...$args) with no
+ * ability name. Update every hook to ($ability, $user, ...$args).
  *
  * @package Siro\Core
  */
@@ -42,6 +48,11 @@ final class Gate
         return isset(self::$abilities[$ability]);
     }
 
+    /**
+     * Register a before() hook. The hook is called as
+     * `$hook($ability, $user, ...$args)` and may return true (grant),
+     * false (veto) or null (continue to the ability callback).
+     */
     public static function before(callable $hook): void
     {
         self::$beforeHooks[] = $hook;
@@ -74,7 +85,7 @@ final class Gate
         $user ??= self::$hasActingUser ? self::$actingAs : null;
 
         foreach (self::$beforeHooks as $hook) {
-            $result = $hook($user, ...$args);
+            $result = $hook($ability, $user, ...$args);
             if ($result === true) {
                 return true;
             }
