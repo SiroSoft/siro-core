@@ -519,7 +519,7 @@ final class ModelQueryBuilder extends QueryBuilder
         throw new \RuntimeException("Cannot build condition for relation: {$relName}");
     }
 
-    public function select(array|string ...$columns): static
+    public function select(array|string|RawExpression ...$columns): static
     {
         parent::select(...$columns);
         return $this;

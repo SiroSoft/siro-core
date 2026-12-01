@@ -507,7 +507,7 @@ final class ApiCrudTest extends TestCase
 
     public function testGateBeforeHookCanGrant(): void
     {
-        Gate::before(static fn (): bool => true);
+        Gate::before(static fn (string $ability, mixed $user): bool => true);
         $this->seed();
         $this->router->apiResource(ApiCrudProduct::class, $this->options);
 

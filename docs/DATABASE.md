@@ -125,6 +125,13 @@ $users = DB::table('users')->get();
 $users = DB::table('users')->select('id', 'name', 'email')->get();
 // SELECT `id`, `name`, `email` FROM `users`
 
+// Raw expressions must be explicit (v2.0.0): a function-like string or a
+// keyword expression passed to select() throws InvalidArgumentException.
+// Use DB::raw() or selectRaw() for SQL functions and aliases:
+$totals = DB::table('orders')->selectRaw('COUNT(*) AS total')->get();
+$totals = DB::table('orders')->select(DB::raw('COUNT(*) AS total'))->get();
+// select('COUNT(*)') and select('id AS user_id') both throw.
+
 $user = DB::table('users')->where('id', 1)->first();
 // SELECT * FROM `users` WHERE `id` = :w_0  LIMIT 1
 // Returns single row or null
@@ -333,7 +340,12 @@ DB::table('users')
     ->get();
 ```
 
-> **Note:** `groupBy()` quotes identifiers automatically. For SQL functions, use `groupByRaw()` or `DB::raw()`.
+> **Note:** `groupBy()` quotes identifiers automatically. Since v2.0.0 it
+> accepts only plain column names (or an explicit `DB::raw()` expression):
+> a function-like string such as `groupBy('YEAR(created_at)')` throws
+> `InvalidArgumentException`. For SQL functions, use `groupByRaw()` or
+> `DB::raw()`. The same restriction applies to `select()` — use
+> `selectRaw()` or `DB::raw()` for SQL functions and aliases.
 
 ---
 

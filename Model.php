@@ -6,6 +6,7 @@ namespace Siro\Core;
 
 use RuntimeException;
 use Siro\Core\DB\ModelQueryBuilder;
+use Siro\Core\DB\RawExpression;
 use Siro\Core\ModelNotFoundException;
 
 /**
@@ -328,8 +329,8 @@ abstract class Model implements \JsonSerializable, \ArrayAccess
         return self::query()->offset($value);
     }
 
-    /** @param string ...$columns */
-    public static function select(string ...$columns): ModelQueryBuilder
+    /** @param string|RawExpression ...$columns */
+    public static function select(string|RawExpression ...$columns): ModelQueryBuilder
     {
         return self::query()->select(...$columns);
     }

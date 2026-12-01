@@ -425,6 +425,18 @@ policy leaks nothing. To open an endpoint, define the ability:
 Gate::define('products.view', fn (?array $user): bool => $user !== null);
 ```
 
+`Gate::before()` hooks run before the ability callback and can grant
+(return `true`) or veto (return `false`) any check; return `null` to
+continue. A hook receives the ability name first, then the user and any
+extra arguments:
+
+```php
+Gate::before(fn (string $ability, mixed $user): ?bool => ($user['role'] ?? '') === 'super-admin' ? true : null);
+```
+
+**BC BREAK (v2.0.0):** hooks used to receive `($user, ...$args)` with no
+ability name. Every hook must be updated to `($ability, $user, ...$args)`.
+
 Store/update bodies additionally pass through the per-model FormRequest when
 `request` is configured (`rules()` + `authorize()`; failures → 422), and
 mass assignment is always guarded by the model's `$fillable`.

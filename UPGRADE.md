@@ -11,6 +11,50 @@ against v0.41.x continues to work unchanged.
 
 ---
 
+## Unreleased (v2.0.0 major)
+
+This is a **major version**: it contains two breaking changes on the stable track. Everything else in this release is behaviour fixes only.
+
+### Gate `before()` hooks now receive the ability name first (BC break)
+
+Before (v1.x):
+
+```php
+Gate::before(fn (?array $user): ?bool => ($user['role'] ?? '') === 'super-admin' ? true : null);
+```
+
+After (v2.0.0):
+
+```php
+Gate::before(fn (string $ability, mixed $user): ?bool => ($user['role'] ?? '') === 'super-admin' ? true : null);
+```
+
+Every hook that declares parameters must be updated: under the new call a 1-arg hook would silently receive the ability string as `$user`. Hooks that declare no parameters are unaffected (extra arguments are ignored).
+
+### `select()` / `groupBy()` no longer accept function-like strings (BC break)
+
+Before (v1.x) — throws `InvalidArgumentException` in v2.0.0:
+
+```php
+DB::table('orders')->select('COUNT(*) AS total')->get();
+DB::table('orders')->select('id AS user_id')->get();
+DB::table('orders')->groupBy('YEAR(created_at)')->get();
+```
+
+After (v2.0.0):
+
+```php
+DB::table('orders')->selectRaw('COUNT(*) AS total')->get();
+// or: DB::table('orders')->select(DB::raw('COUNT(*) AS total'))->get();
+DB::table('orders')->selectRaw('id AS user_id')->get();
+DB::table('orders')->groupByRaw('YEAR(created_at)')->get();
+// or: DB::table('orders')->groupBy(DB::raw('YEAR(created_at)'))->get();
+```
+
+Plain column names, `*`, `table.*`, and numeric literals still work unchanged.
+
+---
+
 ## v1.6.1 → v1.6.2 (2026-12-01)
 
 Behaviour fixes only — no stable public API signature changes. The items

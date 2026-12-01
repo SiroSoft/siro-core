@@ -1072,10 +1072,27 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
     }
 
     /**
+     * Whether $file lives inside the project being replayed ($this->basePath).
+     * Both sides are resolved via realpath() where possible so symlinked
+     * paths compare equal.
+     */
+    private function isUnderBasePath(string $file): bool
+    {
+        $base = realpath($this->basePath);
+        $real = realpath($file);
+        $baseDir = rtrim($base !== false ? $base : $this->basePath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        $path = $real !== false ? $real : $file;
+        return str_starts_with($path, $baseDir);
+    }
+
+    /**
      * Auto-discover auth config from model + routes + migrations.
      *
      * Reads:
      *   1. Model User -> table, fillable (email_field, pass_field)
+     *      — only when the loaded User class was defined by a file inside
+     *      the project root; a class loaded from elsewhere in the process
+     *      must not leak into this project's discovery.
      *   2. Routes file -> login endpoint
      *   3. Migration -> auth identifier columns
      *
@@ -1091,42 +1108,49 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
         $tokenPath = 'data.token';
         $refreshEndpoint = '/api/auth/refresh';
 
-        // 1) Discover from User model
+        // 1) Discover from User model — but only from THIS project's model.
+        // class_exists() consults global process state, so an App\Models\User
+        // loaded from anywhere else (a test fixture, another project's
+        // autoloader, a stale class in a long-running process) must not
+        // hijack discovery for the project being replayed.
         $userModelClass = 'App\\Models\\User';
         if (class_exists($userModelClass)) {
             try {
                 /** @phpstan-ignore-next-line ReflectionClass accepts class-string */
                 $ref = new \ReflectionClass($userModelClass);
-                $instance = $ref->newInstanceWithoutConstructor();
-                // Read table name
-                $tableProp = $ref->getProperty('table');
-                $tableProp->setAccessible(true);
-                $table = $tableProp->getValue($instance);
-                if (is_string($table) && $table !== '' && $table !== 'users') {
-                    // If table differs from users, derive the matching endpoint
-                    $singular = rtrim($table, 's');
-                    $endpoint = '/api/' . $singular . '/auth/login';
-                    $refreshEndpoint = '/api/' . $singular . '/auth/refresh';
-                }
-                // Read fillable to determine the login field
-                $fillableProp = $ref->getProperty('fillable');
-                $fillableProp->setAccessible(true);
-                $fillable = $fillableProp->getValue($instance);
-                if (is_array($fillable)) {
-                    // Find a field like email/username/login
-                    $loginCandidates = ['email', 'username', 'login', 'phone', 'mobile'];
-                    foreach ($loginCandidates as $candidate) {
-                        if (in_array($candidate, $fillable, true)) {
-                            $emailField = $candidate;
-                            break;
-                        }
+                $modelFile = $ref->getFileName();
+                if ($modelFile !== false && $this->isUnderBasePath($modelFile)) {
+                    $instance = $ref->newInstanceWithoutConstructor();
+                    // Read table name
+                    $tableProp = $ref->getProperty('table');
+                    $tableProp->setAccessible(true);
+                    $table = $tableProp->getValue($instance);
+                    if (is_string($table) && $table !== '' && $table !== 'users') {
+                        // If table differs from users, derive the matching endpoint
+                        $singular = rtrim($table, 's');
+                        $endpoint = '/api/' . $singular . '/auth/login';
+                        $refreshEndpoint = '/api/' . $singular . '/auth/refresh';
                     }
-                    // Find a field like password/passwd/pass
-                    $passCandidates = ['password', 'passwd', 'pass', 'secret'];
-                    foreach ($passCandidates as $candidate) {
-                        if (in_array($candidate, $fillable, true)) {
-                            $passField = $candidate;
-                            break;
+                    // Read fillable to determine the login field
+                    $fillableProp = $ref->getProperty('fillable');
+                    $fillableProp->setAccessible(true);
+                    $fillable = $fillableProp->getValue($instance);
+                    if (is_array($fillable)) {
+                        // Find a field like email/username/login
+                        $loginCandidates = ['email', 'username', 'login', 'phone', 'mobile'];
+                        foreach ($loginCandidates as $candidate) {
+                            if (in_array($candidate, $fillable, true)) {
+                                $emailField = $candidate;
+                                break;
+                            }
+                        }
+                        // Find a field like password/passwd/pass
+                        $passCandidates = ['password', 'passwd', 'pass', 'secret'];
+                        foreach ($passCandidates as $candidate) {
+                            if (in_array($candidate, $fillable, true)) {
+                                $passField = $candidate;
+                                break;
+                            }
                         }
                     }
                 }

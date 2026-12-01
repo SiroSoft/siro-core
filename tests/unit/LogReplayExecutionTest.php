@@ -904,7 +904,33 @@ PHP;
 
     public function testDiscoverAuthConfigFromUserModel(): void
     {
-        $this->assertTrue(class_exists('App\\Models\\User'), 'App\Models\User must exist for discovery');
+        // The model must live in THIS test's project dir: discovery only
+        // trusts an App\Models\User whose file is under the replay
+        // basePath, so a User class loaded from anywhere else (e.g.
+        // another test's fixture) cannot leak into this project's fields.
+        $modelDir = $this->basePath . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Models';
+        mkdir($modelDir, 0777, true);
+        $modelFile = $modelDir . DIRECTORY_SEPARATOR . 'User.php';
+        file_put_contents($modelFile, <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use Siro\Core\Model;
+
+class User extends Model
+{
+    protected string $table = 'users';
+
+    /** @var array<int, string> */
+    protected array $fillable = ['username', 'pass', 'name'];
+}
+PHP);
+        if (!class_exists('App\\Models\\User', false)) {
+            require $modelFile;
+        }
         $cmd = new LogReplayCommand($this->basePath);
         $ref = new \ReflectionClass(LogReplayCommand::class);
         $m = $ref->getMethod('discoverAuthConfig');
@@ -1008,16 +1034,4 @@ PHP;
         $this->assertSame(0, $exit);
         $this->assertStringContainsString('Replaying GET', $output);
     }
-}
-
-namespace App\Models;
-
-use Siro\Core\Model;
-
-class User extends Model
-{
-    protected string $table = 'users';
-
-    /** @var array<int, string> */
-    protected array $fillable = ['username', 'pass', 'name'];
 }

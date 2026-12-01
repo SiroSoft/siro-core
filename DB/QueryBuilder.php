@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Siro\Core\DB;
 
 use Closure;
+use InvalidArgumentException;
 use RuntimeException;
 use Siro\Core\Cache;
 use Siro\Core\Database;
@@ -125,7 +126,7 @@ class QueryBuilder
         if ($alias === '') {
             throw new RuntimeException('Subquery alias cannot be empty.');
         }
-        $this->columns[] = '(' . $sql . ') AS ' . $this->compiler->quoteIdentifier($alias);
+        $this->columns[] = new RawExpression('(' . $sql . ') AS ' . $this->compiler->quoteIdentifier($alias));
         $this->mergeSubBindings($bindings);
         return $this;
     }
@@ -182,6 +183,16 @@ class QueryBuilder
             $this->table = (string) preg_replace($pattern, ':' . $new, $this->table);
             foreach ($this->columns as $i => $column) {
                 if ($column instanceof RawExpression) {
+                    // RawExpression is immutable: replace it with a rewritten
+                    // one. This matters for selectSub() columns, which are
+                    // builder-generated from the subquery being merged here
+                    // — their placeholders are exactly the bindings renamed
+                    // below. (Before v2.0.0 columns never held a
+                    // RawExpression, so the old skip was dead code.)
+                    $rewritten = (string) preg_replace($pattern, ':' . $new, $column->getValue());
+                    if ($rewritten !== $column->getValue()) {
+                        $this->columns[$i] = new RawExpression($rewritten);
+                    }
                     continue;
                 }
                 $this->columns[$i] = (string) preg_replace($pattern, ':' . $new, $column);
@@ -204,8 +215,20 @@ class QueryBuilder
         return [...$this->subBindings, ...$compiled];
     }
 
-    /** @param string|array<int, string> ...$columns */
-    public function select(array|string ...$columns): self
+    /**
+     * Set the SELECT columns.
+     *
+     * Plain strings must be plain column names (optionally qualified,
+     * e.g. `users.name`); `*`, `table.*` and numeric literals are also
+     * accepted. A function-like string (`COUNT(*)`, `DATE_FORMAT(...)`) or
+     * a keyword column expression (`id AS user_id`, `CASE ... END`) throws
+     * InvalidArgumentException — pass an explicit raw expression instead:
+     * `select(DB::raw('COUNT(*)'))` or `selectRaw('COUNT(*)')`.
+     * RawExpression arguments are emitted verbatim.
+     *
+     * @param string|RawExpression|array<int, string|RawExpression> ...$columns
+     */
+    public function select(array|string|RawExpression ...$columns): self
     {
         if (count($columns) === 1 && is_array($columns[0])) {
             $columns = $columns[0];
@@ -213,11 +236,16 @@ class QueryBuilder
 
         $normalized = [];
         foreach ($columns as $column) {
+            if ($column instanceof RawExpression) {
+                $normalized[] = $column;
+                continue;
+            }
             if (is_array($column)) {
                 continue;
             }
             $column = trim($column);
             if ($column !== '') {
+                $this->assertPlainColumn($column, 'select');
                 $normalized[] = $column;
             }
         }
@@ -230,11 +258,36 @@ class QueryBuilder
         return $this;
     }
 
+    /**
+     * Reject a function-like or keyword column string in select()/groupBy().
+     *
+     * Before v2.0.0 such strings were silently compiled as raw SQL, so any
+     * user-influenced column string was an injection sink. Only the
+     * legitimate non-identifier forms pass: `*`, `table.*` and numeric
+     * literals (e.g. `SELECT 1`).
+     */
+    private function assertPlainColumn(string $column, string $method): void
+    {
+        if ($column === '*' || str_contains($column, '.*') || is_numeric($column)) {
+            return;
+        }
+        if (
+            str_contains($column, '(') || str_contains($column, ')')
+            || preg_match('/\b(AS|DISTINCT|CASE|WHEN|THEN|ELSE|END)\b/i', $column) === 1
+        ) {
+            $rawMethod = $method === 'groupBy' ? 'groupByRaw()' : 'selectRaw()';
+            throw new InvalidArgumentException(
+                "Invalid identifier in {$method}(): '{$column}' looks like a raw SQL expression. "
+                . "{$method}() only accepts plain column names; use DB::raw('...') or {$rawMethod} for raw SQL.",
+            );
+        }
+    }
+
     public function selectRaw(string $expression): self
     {
         $expression = trim($expression);
         if ($expression !== '') {
-            $this->columns = [$expression];
+            $this->columns = [new RawExpression($expression)];
         }
         return $this;
     }
@@ -519,19 +572,31 @@ class QueryBuilder
         return $this;
     }
 
-    /** @param array<int, string>|string ...$columns */
-    /** @param array<int, string>|string ...$columns */
-    public function groupBy(array|string ...$columns): self
+    /**
+     * Group by plain column names, or by an explicit raw expression.
+     *
+     * Like select(), a function-like string (`DATE(created_at)`) throws
+     * InvalidArgumentException — use `groupByRaw('...')` or
+     * `groupBy(DB::raw('...'))` for SQL functions.
+     *
+     * @param array<int, string|RawExpression>|string|RawExpression ...$columns
+     */
+    public function groupBy(array|string|RawExpression ...$columns): self
     {
         if (count($columns) === 1 && is_array($columns[0])) {
             $columns = $columns[0];
         }
         foreach ($columns as $column) {
+            if ($column instanceof RawExpression) {
+                $this->groups[] = $column;
+                continue;
+            }
             if (!is_string($column)) {
                 continue;
             }
             $column = trim($column);
             if ($column !== '') {
+                $this->assertPlainColumn($column, 'groupBy');
                 $this->groups[] = $column;
             }
         }
@@ -1597,6 +1662,18 @@ class QueryBuilder
         bool $hasExplicitValue
     ): self {
         [$operator, $resolvedValue] = $this->resolveOperatorAndValue($operatorOrValue, $value, $hasExplicitValue);
+
+        // Mirror of the L14-1 where() guard: an array bound as a scalar was
+        // stringified to "Array" by PDO, returned [] with a PHP warning and
+        // no error. There is no silent expansion to an IN list: the caller
+        // must say what they mean.
+        if (is_array($resolvedValue)) {
+            throw new \InvalidArgumentException(
+                "having() does not accept an array value for '{$column}': " .
+                "use havingRaw('{$column} ...', [...]) instead."
+            );
+        }
+
         $param = 'h_' . $this->havingCounter;
         $this->havingCounter++;
 

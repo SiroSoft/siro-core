@@ -63,7 +63,7 @@ final class GateTest extends TestCase
 
     public function testBeforeHookGrantsSuperAdmin(): void
     {
-        Gate::before(fn (?array $user): ?bool => ($user['role'] ?? '') === 'super-admin' ? true : null);
+        Gate::before(fn (string $ability, mixed $user): ?bool => ($user['role'] ?? '') === 'super-admin' ? true : null);
         Gate::define('products.delete', fn (): bool => false);
 
         $this->assertTrue(Gate::allows('products.delete', ['role' => 'super-admin']));
@@ -72,7 +72,7 @@ final class GateTest extends TestCase
 
     public function testBeforeHookCanVeto(): void
     {
-        Gate::before(fn (): bool => false);
+        Gate::before(fn (string $ability, mixed $user): bool => false);
         Gate::define('products.view', fn (): bool => true);
 
         $this->assertFalse(Gate::allows('products.view'));

@@ -683,11 +683,12 @@ final class Post161CliTest extends TestCase
 
     public function testL15AllowRegisterUsesRandomPassword(): void
     {
-        // Pin the auth field names via .env: discoverAuthConfig() reads the
-        // globally-loaded App\Models\User class, and LogReplayExecutionTest
-        // defines one with fillable ['username', 'pass', 'name'] — without
-        // this pin the register body uses pass_field 'pass' instead of
-        // 'password' whenever that test ran first in the same process.
+        // Pin the auth field names via .env: discoverAuthConfig() only reads
+        // an App\Models\User whose file lives under the replayed project's
+        // basePath (N5 fix), so a User class loaded from elsewhere in the
+        // process can no longer leak its fillable into discovery. The pin
+        // stays as belt-and-braces so the register body uses 'password'
+        // regardless of which tests ran first in the same process.
         $this->makeApp(['AUTH_EMAIL_FIELD' => 'email', 'AUTH_PASSWORD_FIELD' => 'password']);
         $this->startL15Server();
         try {
