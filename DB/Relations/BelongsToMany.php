@@ -106,13 +106,15 @@ class BelongsToMany
         /** @var Model $relatedInstance */
         $relatedInstance = new $this->relatedClass();
         $query = $relatedInstance->query();
-        // Use raw for qualified "table.*" (select() would quote the * as a column)
-        $query->selectRaw("{$relatedTable}.*");
-
-        // Include extra pivot columns in select
+        // Use raw for qualified "table.*" (select() would quote the * as a column).
+        // One combined selectRaw: selectRaw() REPLACES the column list, so
+        // calling it once per pivot column would drop "{$relatedTable}.*"
+        // and hydrate models without any related-table attributes.
+        $selects = ["{$relatedTable}.*"];
         foreach ($this->pivotColumns as $col) {
-            $query->selectRaw("{$pivotTable}.{$col}");
+            $selects[] = "{$pivotTable}.{$col}";
         }
+        $query->selectRaw(implode(', ', $selects));
 
         $query
             ->join("{$pivotTable}", "{$pivotTable}.{$relatedKey}", '=', "{$relatedTable}.id")
