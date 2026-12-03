@@ -86,9 +86,52 @@ final class Schema
         $sql = match ($driver) {
             'pgsql' => "ALTER TABLE {$qt} RENAME COLUMN {$qf} TO {$qto}",
             'sqlite' => "ALTER TABLE {$qt} RENAME COLUMN {$qf} TO {$qto}",
-            default => "ALTER TABLE {$qt} CHANGE {$qf} {$qto}",
+            // MySQL CHANGE requires the full column definition.
+            default => "ALTER TABLE {$qt} CHANGE {$qf} {$qto} " . self::mysqlColumnDefinition($table, $from),
         };
         self::execute($sql);
+    }
+
+    /**
+     * Rebuild a MySQL column's current definition (type, nullability,
+     * default, extra) from SHOW COLUMNS so CHANGE keeps it intact.
+     */
+    private static function mysqlColumnDefinition(string $table, string $column): string
+    {
+        $pdo = self::pdo();
+        $stmt = $pdo->prepare('SHOW COLUMNS FROM ' . self::quoteIdentifier($table) . ' LIKE ?');
+        $stmt->execute([$column]);
+        /** @var array<string, mixed>|false $row */
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            throw new RuntimeException("Column {$table}.{$column} does not exist.");
+        }
+        $type = $row['Type'] ?? '';
+        $definition = is_string($type) ? $type : '';
+        $null = $row['Null'] ?? 'NO';
+        $definition .= (is_string($null) ? $null : 'NO') === 'YES' ? ' NULL' : ' NOT NULL';
+        $default = $row['Default'] ?? null;
+        if ($default !== null) {
+            if (is_string($default) && str_starts_with(strtoupper($default), 'CURRENT_TIMESTAMP')) {
+                $definition .= ' DEFAULT ' . $default;
+            } elseif (is_string($default)) {
+                $quoted = $pdo->quote($default);
+                $definition .= ' DEFAULT ' . ($quoted === false ? "''" : $quoted);
+            } elseif (is_scalar($default)) {
+                $definition .= ' DEFAULT ' . (string) $default;
+            }
+        }
+        $extra = $row['Extra'] ?? '';
+        if (is_string($extra) && $extra !== '') {
+            // Only extras that are valid inside a column definition may
+            // be kept: AUTO_INCREMENT and ON UPDATE ... — values like
+            // DEFAULT_GENERATED are metadata, not syntax.
+            $upper = strtoupper($extra);
+            if ($upper === 'AUTO_INCREMENT' || str_starts_with($upper, 'ON UPDATE')) {
+                $definition .= ' ' . $upper;
+            }
+        }
+        return $definition;
     }
 
     public static function rename(string $from, string $to): void
