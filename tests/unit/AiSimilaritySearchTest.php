@@ -67,10 +67,14 @@ final class AiSimilaritySearchTest extends TestCase
         // macOS/Windows, where the mock server never started and the
         // whole class failed in setUpBeforeClass. Array form: no shell,
         // so this also works under cmd.exe, where `& echo $!`
-        // backgrounding does not exist.
+        // backgrounding does not exist. The null device is
+        // platform-specific too: /dev/null does not exist on Windows,
+        // where proc_open fails outright (3 Dec 2026: every mock-server
+        // test failed on windows-latest until stdin used NUL).
+        $nul = DIRECTORY_SEPARATOR === '\\' ? 'NUL' : '/dev/null';
         $process = proc_open(
             [PHP_BINARY, '-S', '127.0.0.1:' . self::MOCK_PORT, self::$routerPath],
-            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'w']],
+            [0 => ['file', $nul, 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'w']],
             $pipes
         );
         self::$serverProcess = is_resource($process) ? $process : null;

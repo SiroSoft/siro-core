@@ -91,10 +91,14 @@ final class ApiContractStrictTest extends TestCase
         $code = (new \Siro\Core\Console($dir))->run(['siro', 'make:openapi', '--force']);
         ob_end_clean();
         $this->assertSame(0, $code, 'make:openapi must succeed on the fixture app.');
+        // Line endings are checkout-dependent (CRLF on Windows runners):
+        // the generator's output stability is what matters, not the
+        // checkout's EOL conversion.
+        $normalize = static fn (string $s): string => str_replace("\r\n", "\n", $s);
         $this->assertSame(
-            (string) file_get_contents($this->fixture . '/docs/openapi/openapi.json'),
-            (string) file_get_contents($dir . '/docs/openapi/openapi.json'),
-            'Regenerated spec must be byte-identical to the committed spec.'
+            $normalize((string) file_get_contents($this->fixture . '/docs/openapi/openapi.json')),
+            $normalize((string) file_get_contents($dir . '/docs/openapi/openapi.json')),
+            'Regenerated spec must be byte-identical to the committed spec (modulo line endings).'
         );
     }
 
@@ -171,8 +175,12 @@ final class ApiContractStrictTest extends TestCase
         if ($port === 0) {
             $this->markTestSkipped('Could not find a free port for the docs server.');
         }
-        $descriptors = [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'],
-            2 => ['file', '/dev/null', 'w']];
+        // Null device is platform-specific: /dev/null does not exist on
+        // Windows, where proc_open fails outright (3 Dec 2026: the docs
+        // server never started on windows-latest).
+        $nul = DIRECTORY_SEPARATOR === '\\' ? 'NUL' : '/dev/null';
+        $descriptors = [0 => ['file', $nul, 'r'], 1 => ['file', $nul, 'w'],
+            2 => ['file', $nul, 'w']];
         $process = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $docroot], $descriptors, $pipes, $docroot);
         if (!is_resource($process)) {
             $this->markTestSkipped('Could not start docs server.');

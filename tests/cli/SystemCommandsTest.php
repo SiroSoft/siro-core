@@ -103,10 +103,19 @@ final class SystemCommandsTest extends TestCase
             \RecursiveIteratorIterator::CHILD_FIRST
         );
         foreach ($files as $file) {
-            if ($file->isDir()) {
-                @rmdir($file->getRealPath());
+            // getRealPath() returns false for dangling symlinks (e.g. a
+            // `public/storage` junction whose target is already gone) and
+            // unlink()/rmdir() then throw TypeError. Unlink symlinks by
+            // their own path — never the resolved target — and guard the
+            // false case everywhere.
+            if ($file->isLink()) {
+                @unlink($file->getPathname());
+            } elseif ($file->isDir()) {
+                $real = $file->getRealPath();
+                @rmdir($real !== false ? $real : $file->getPathname());
             } else {
-                @unlink($file->getRealPath());
+                $real = $file->getRealPath();
+                @unlink($real !== false ? $real : $file->getPathname());
             }
         }
         @rmdir($dir);

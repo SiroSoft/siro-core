@@ -383,20 +383,28 @@ final class Audit3CliFixTest extends TestCase
     {
         self::loadResolver();
         // R3C-N9 chain: a clean shell with no composer on PATH must still
-        // resolve via ~/workspace/bin/composer (the real shim, verified
-        // with --version). This guards the fallback the walk used to serve.
+        // resolve via ~/workspace/bin/composer. The shim is a fixture
+        // stub, not the real one: the old test hardcoded HOME=/home/hatch
+        // and relied on the real shim existing there — and on /usr/bin:/bin
+        // having no composer, which is false on CI runners (setup-php
+        // installs composer to /usr/bin), so the PATH candidate won and
+        // the fallback was never exercised.
         $this->saveEnv();
         $fx = $this->makeResolverFixture();
         try {
-            putenv('PATH=/usr/bin:/bin');
-            putenv('HOME=/home/hatch');
-            $_SERVER['HOME'] = '/home/hatch';
+            $shimDir = $fx['home'] . '/workspace/bin';
+            mkdir($shimDir, 0777, true);
+            $this->writeComposerStub($shimDir . '/composer', true);
+            // PATH with no composer anywhere (the fixture emptyBin only).
+            putenv('PATH=' . $fx['emptyBin']);
+            putenv('HOME=' . $fx['home']);
+            $_SERVER['HOME'] = $fx['home'];
             putenv('COMPOSER');
 
             $result = releaseCheckResolveComposer($fx['repo']);
 
             $this->assertNotNull($result['command']);
-            $this->assertSame('/home/hatch/workspace/bin/composer', $result['source']);
+            $this->assertSame($shimDir . '/composer', $result['source']);
         } finally {
             $this->rrmdir($fx['root']);
         }

@@ -89,8 +89,12 @@ final class OAuth2E2eTest extends TestCase
 
         // Start the real HTTP server (array form: no sh -c, no orphan).
         $log = self::$tmpDir . '/server.log';
+        // Null device is platform-specific: /dev/null does not exist on
+        // Windows, where proc_open fails outright (3 Dec 2026: the
+        // OAuth2 server never started on windows-latest).
+        $nul = DIRECTORY_SEPARATOR === '\\' ? 'NUL' : '/dev/null';
         $descriptors = [
-            0 => ['file', '/dev/null', 'r'],
+            0 => ['file', $nul, 'r'],
             1 => ['file', $log, 'w'],
             2 => ['file', $log, 'w'],
         ];

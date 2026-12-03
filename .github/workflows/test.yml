@@ -414,6 +414,22 @@ jobs:
     name: Release Gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The release check includes the MySQL migration gate, which connects
+    # to 127.0.0.1:3306 as root with an empty password. Without a MySQL
+    # service the gate fails at "Connect to MySQL" — masked until 3 Dec
+    # 2026 by the earlier release-hygiene failure. Same service shape as
+    # the DB smoke job.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: test_siro
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2

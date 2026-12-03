@@ -58,7 +58,8 @@ final class VersionDriftTest extends TestCase
             preg_match('/^APP_VERSION=(.+)$/m', $env, $m);
             $this->assertSame(
                 $version,
-                trim($m[1], "\"' "),
+                // \r: the file is checked out with CRLF on Windows runners.
+                trim($m[1], "\"' \r"),
                 "{$envFile} APP_VERSION != Console::VERSION"
             );
         }

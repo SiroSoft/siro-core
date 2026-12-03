@@ -9,7 +9,7 @@
 > (rất lâu) — muốn đo lại, chạy `vendor/bin/phpunit --coverage-text`.
 >
 > Mốc thay thế đã verify ở vòng fix CI-red (03/12/2026): `scripts/release-check.php` exit 0 —
-> **23.306 tests / 45.257 assertions, 0 failures** (03/12/2026), PHPStan level
+> **23.306 tests / 45.259 assertions, 0 failures** (03/12/2026), PHPStan level
 > max 0 lỗi, in-process re-boot min 0,39–0,57 ms (best case, warm OPcache;
 > fresh-process cold start ~85–120 ms — re-measured 30/11/2026).
 

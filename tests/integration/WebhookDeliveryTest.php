@@ -413,8 +413,12 @@ final class WebhookDeliveryTest extends TestCase
 
         $receiver = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'fixtures' . DIRECTORY_SEPARATOR . 'webhook-receiver.php';
         $docroot = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'fixtures';
-        $descriptors = [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'],
-            2 => ['file', '/dev/null', 'w']];
+        // Null device is platform-specific: /dev/null does not exist on
+        // Windows, where proc_open fails outright (3 Dec 2026: the
+        // webhook receiver never started on windows-latest).
+        $nul = DIRECTORY_SEPARATOR === '\\' ? 'NUL' : '/dev/null';
+        $descriptors = [0 => ['file', $nul, 'r'], 1 => ['file', $nul, 'w'],
+            2 => ['file', $nul, 'w']];
         $env = [
             'PATH' => (string) getenv('PATH'),
             'WEBHOOK_TEST_SECRET' => self::SECRET,
