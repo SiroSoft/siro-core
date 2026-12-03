@@ -201,16 +201,35 @@ final class OAuth2E2eTest extends TestCase
             $args[] = http_build_query($data);
         }
         $args[] = $url;
-        $cmd = implode(' ', array_map('escapeshellarg', $args));
-        $lines = [];
-        exec($cmd, $lines, $code);
-        $raw = implode("\n", $lines);
+        // proc_open array form, not exec()+escapeshellarg(): on Windows,
+        // escapeshellarg() replaces % with spaces, which corrupts any URL
+        // or body containing %XX sequences — every authorize request's
+        // redirect_uri (myapp%3A%2F%2Fcallback, http%3A%2F%2F...) — so
+        // curl rejects the URL and returns no response (status 0), while
+        // %-free token/API requests work fine (3 Dec 2026). Array form
+        // bypasses cmd.exe entirely, so % passes through verbatim.
+        $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $process = proc_open($args, $descriptors, $pipes);
+        if (!is_resource($process)) {
+            return ['status' => 0, 'headers' => [], 'body' => 'could not start curl', 'json' => null];
+        }
+        fclose($pipes[0]);
+        $raw = (string) stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($process);
         $parts = preg_split("/\r?\n\r?\n/", $raw, 2);
         $head = $parts[0] ?? '';
         $body = $parts[1] ?? '';
         $status = 0;
         if (preg_match('/^HTTP\/\S+\s+(\d{3})/m', $head, $m) === 1) {
             $status = (int) $m[1];
+        }
+        if ($status === 0 && trim($stderr) !== '') {
+            // Surface curl's own error (e.g. connection refused) in the
+            // assertion message instead of an empty body.
+            $body = trim($stderr);
         }
         $responseHeaders = [];
         foreach (explode("\n", $head) as $line) {
