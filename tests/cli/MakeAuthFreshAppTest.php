@@ -169,7 +169,7 @@ final class MakeAuthFreshAppTest extends TestCase
 
         $userColumns = $this->tableColumns('users');
         foreach (
-            ['id', 'name', 'email', 'password', 'status', 'token_version', 'login_attempts',
+            ['id', 'name', 'email', 'password', 'status', 'role', 'token_version', 'login_attempts',
                 'locked_until', 'email_verified_at', 'verification_token',
                 'password_reset_token', 'password_reset_expires_at', 'created_at', 'updated_at'] as $column
         ) {
@@ -248,6 +248,53 @@ final class MakeAuthFreshAppTest extends TestCase
         );
         $this->assertTrue($this->tableExists('users'));
         $this->assertContains('email_verified_at', $this->tableColumns('users'));
+    }
+
+    public function testRerunningMakeAuthWhenFullyInstalledSkipsImmediately(): void
+    {
+        // P0-3: on a project where auth is already fully installed (the
+        // `siro new` template ships it), a re-run must print "already
+        // exists, skipped", exit 0, touch nothing, and — critically —
+        // never prompt on stdin (the old run hung ~78s waiting for an
+        // invisible answer).
+        $this->assertSame(0, $this->runSilent(['siro', 'make:auth']));
+        $routesBefore = (string) file_get_contents($this->tempDir . '/routes/api.php');
+        $this->assertCount(4, $this->migrationNames());
+
+        ob_start();
+        try {
+            $exit = $this->console->run(['siro', 'make:auth']);
+        } finally {
+            $output = (string) ob_get_clean();
+        }
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringContainsString('Auth already exists, skipped.', $output);
+        $this->assertCount(4, $this->migrationNames(), 'second run must not add migrations');
+        $this->assertSame(
+            $routesBefore,
+            (string) file_get_contents($this->tempDir . '/routes/api.php'),
+            'second run must not touch routes/api.php'
+        );
+    }
+
+    public function testMakeAuthUserModelFillableCoversServiceKeys(): void
+    {
+        // P0-1 family: every key UserService::createUser()/verifyEmail()/
+        // resetPassword() sets must be in the generated User model's
+        // $fillable, otherwise the fillable-discard warning becomes an
+        // HTTP 500 on register/verify/reset. created_at must not be
+        // passed explicitly (the model auto-manages $timestamps).
+        $this->assertSame(0, $this->runSilent(['siro', 'make:auth']));
+        $model = (string) file_get_contents($this->tempDir . '/app/Models/User.php');
+        foreach (
+            ['role', 'status', 'token_version', 'verification_token', 'email_verified_at',
+                'password_reset_token', 'password_reset_expires_at', 'login_attempts', 'locked_until'] as $field
+        ) {
+            $this->assertStringContainsString("'{$field}'", $model, "User \$fillable must contain {$field}");
+        }
+        $service = (string) file_get_contents($this->tempDir . '/app/Services/UserService.php');
+        $this->assertStringNotContainsString("'created_at' =>", $service);
+        $this->assertStringContainsString("'role' =>", $service);
     }
 
     private function findMigration(string $suffix): string

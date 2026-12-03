@@ -8,6 +8,7 @@ use Siro\Core\AuthorizationException;
 use Siro\Core\MalformedBodyException;
 use Siro\Core\ModelNotFoundException;
 use Siro\Core\Request;
+use Siro\Core\Response;
 use Siro\Core\Router;
 use Siro\Core\ValidationException;
 
@@ -131,12 +132,32 @@ final class TestClient
         if ($this->user !== null) {
             $request->setUser($this->user);
         }
+        // P0-1 false-green: mirror the HTTP runtime (public/index.php),
+        // which turns PHP warnings into ErrorExceptions (→ 500). Without
+        // this, a warning raised inside dispatch (e.g. Model's
+        // fillable-discard warning) was swallowed and the client reported
+        // the success status the real HTTP path would never return.
+        // App::boot() forces error_reporting(E_ALL); do the same for the
+        // dispatch so the parity does not depend on the caller's mask
+        // (PHPUnit runs with E_USER_WARNING masked out).
+        $previousErrorReporting = error_reporting(E_ALL);
+        set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
+            if (!(error_reporting() & $severity)) {
+                return false;
+            }
+            throw new \ErrorException($message, 0, $severity, $file, $line);
+        });
         try {
             return new TestResponse($this->router->dispatch($request));
         } catch (ValidationException | MalformedBodyException | ModelNotFoundException | AuthorizationException $e) {
             // Mirror App::run() so HTTP-level assertions see status codes,
             // not bubbled exceptions.
             return new TestResponse($e->toResponse());
+        } catch (\ErrorException $e) {
+            return new TestResponse(Response::error('Internal Server Error', 500));
+        } finally {
+            restore_error_handler();
+            error_reporting($previousErrorReporting);
         }
     }
 }

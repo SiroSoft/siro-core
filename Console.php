@@ -273,9 +273,9 @@ final class Console
             ],
             'make:crud' => [
                 'handler' => MakeCrudCommand::class,
-                'desc' => 'Full CRUD scaffolding (--simple, --seed, --force, --with-rbac, '
+                'desc' => 'Full CRUD scaffolding (--simple, --seed, --force, --with-rbac, --public, '
                     . '--without-service, --without-repository)',
-                'usage' => 'php siro make:crud <name> [--simple] [--seed] [--force] [--with-rbac] '
+                'usage' => 'php siro make:crud <name> [--simple] [--seed] [--force] [--with-rbac] [--public] '
                     . '[--without-service] [--without-repository]',
             ],
             'make:agent' => [

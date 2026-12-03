@@ -10,13 +10,13 @@
 > — lần 1 chết giữa suite, không ra `clover.xml`; xem ghi chú ở
 > `FIX-P0-LANE-B-O4-COVERAGE-BENCH.md` trong thư mục audit.)
 >
-> Full suite (gate cuối 03/12/2026): **23.316 tests / 45.329 assertions**,
+> Full suite (gate cuối 03/12/2026): **23.335 tests / 45.401 assertions**,
 > 0 failures, 12 warnings có sẵn, 128 skipped. Gate này chạy sau 2 fix
 > gate-unblocking (`LiveCommand` busy-port hang + `expires_in` 3599/3600).
 > Lần đo coverage (pcov, 9:47) báo 45.310 assertions; tổng assertions dao
 > động ±~50 giữa các lần chạy do số lần lặp phụ thuộc thời gian trong vài
 > test (poll loops) và tốc độ chạy khác nhau (pcov vs không pcov) — số test
-> 23.316 ổn định qua mọi lần chạy. 1 failure trong lần đo coverage
+> 23.335 ổn định qua mọi lần chạy. 1 failure trong lần đo coverage
 > (`OAuth2E2eTest::testClientCredentialsFlowEndToEnd`, `3599` vs `3600` —
 > biên giây khi đo thời gian hết hạn token dưới load); chạy lại riêng test
 > đó lần đầu: OK (1 test, 7 assertions) — flake do load, không phải lỗi code

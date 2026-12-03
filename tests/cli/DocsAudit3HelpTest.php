@@ -70,11 +70,11 @@ final class DocsAudit3HelpTest extends TestCase
     }
 
     #[Test]
-    public function helpMakeCrudListsAllSixFlags(): void
+    public function helpMakeCrudListsAllSevenFlags(): void
     {
         [$exit, $output] = $this->runConsole(['siro', 'help', 'make:crud']);
         $this->assertSame(0, $exit);
-        $flags = ['--simple', '--seed', '--force', '--with-rbac', '--without-service', '--without-repository'];
+        $flags = ['--simple', '--seed', '--force', '--with-rbac', '--public', '--without-service', '--without-repository'];
         foreach ($flags as $flag) {
             $this->assertStringContainsString($flag, $output, "help make:crud must list $flag");
         }

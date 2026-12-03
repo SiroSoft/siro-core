@@ -35,7 +35,7 @@ final class CommandSmokeTest extends TestCase
             $this->basePath . DIRECTORY_SEPARATOR . '.env',
             "APP_ENV=local\nAPP_URL=http://localhost\n" .
                 "JWT_SECRET=this_is_a_sufficiently_long_jwt_secret_for_testing_1234\n" .
-                "APP_KEY=0123456789abcdef0123456789abcdef\n"
+                "APP_KEY=dummy-test-key-not-a-secret\n"
         );
         file_put_contents(
             $this->basePath . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'database.php',
@@ -99,9 +99,102 @@ final class CommandSmokeTest extends TestCase
 
     public function testKeyGenerateRefusesWithoutForce(): void
     {
-        putenv('JWT_SECRET=test_jwt_secret_key_for_unit_tests_only_32chars!!');
-        $cmd = new KeyGenerateCommand($this->basePath);
-        $this->assertSame(1, $cmd->run([]));
+        // Production still refuses without --force, even with a secret
+        // present (rotating the key invalidates every signed token).
+        // Env::get() reads $_ENV before getenv(), so both must be set.
+        $_ENV['APP_ENV'] = 'production';
+        putenv('APP_ENV=production');
+        putenv('JWT_SECRET=test_secret_for_refusal_check_32chars!!');
+        try {
+            $cmd = new KeyGenerateCommand($this->basePath);
+            $this->assertSame(1, $cmd->run([]));
+        } finally {
+            $_ENV['APP_ENV'] = 'testing';
+            putenv('APP_ENV=testing');
+            putenv('JWT_SECRET=placeholder_jwt_secret_for_tests_only_0000');
+        }
+    }
+
+    public function testKeyGenerateSkipsWhenSecretExistsOutsideProduction(): void
+    {
+        // P0-3: outside production a re-run is idempotent — the README
+        // Quickstart chain re-runs key:generate after the installer
+        // already generated a key, and must exit 0, not kill the chain.
+        $_ENV['APP_ENV'] = 'local';
+        putenv('APP_ENV=local');
+        putenv('JWT_SECRET=test_secret_for_idempotency_check_32chars!!');
+        try {
+            $before = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
+            $cmd = new KeyGenerateCommand($this->basePath);
+            $code = $cmd->run([]);
+            // Output is captured by setUp()'s ob_start(); peek without closing it.
+            $output = (string) ob_get_contents();
+            $this->assertSame(0, $code);
+            $this->assertStringContainsString('already exists', $output);
+            $after = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
+            $this->assertSame($before, $after, 'idempotent re-run must not rotate the key');
+        } finally {
+            $_ENV['APP_ENV'] = 'testing';
+            putenv('APP_ENV=testing');
+            putenv('JWT_SECRET=placeholder_jwt_secret_for_tests_only_0000');
+        }
+    }
+
+    public function testKeyGenerateGeneratesWhenNoSecretOutsideProduction(): void
+    {
+        // No secret anywhere (process env unset, .env has no JWT_SECRET
+        // line) outside production: a real key is generated.
+        $_ENV['APP_ENV'] = 'local';
+        putenv('APP_ENV=local');
+        putenv('JWT_SECRET');
+        unset($_ENV['JWT_SECRET']);
+        try {
+            file_put_contents(
+                $this->basePath . DIRECTORY_SEPARATOR . '.env',
+                "APP_ENV=local\nAPP_URL=http://localhost\n" .
+                "APP_KEY=dummy-test-key-not-a-secret\n"
+            );
+            $cmd = new KeyGenerateCommand($this->basePath);
+            $code = $cmd->run([]);
+            $this->assertSame(0, $code);
+            $content = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
+            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}$/m', $content);
+        } finally {
+            $_ENV['APP_ENV'] = 'testing';
+            putenv('APP_ENV=testing');
+            $_ENV['JWT_SECRET'] = 'placeholder_jwt_secret_for_tests_only_0000';
+            putenv('JWT_SECRET=placeholder_jwt_secret_for_tests_only_0000');
+        }
+    }
+
+
+    public function testKeyGenerateGeneratesWhenSecretIsShippedPlaceholder(): void
+    {
+        // P0-3: the skeleton's shipped .env.example placeholder is
+        // "change-this-to-a-32-char-random-string" (38 chars once Env
+        // strips the trailing comment). It must NOT count as a real key:
+        // a fresh project copied from the example still generates one.
+        $_ENV['APP_ENV'] = 'local';
+        putenv('APP_ENV=local');
+        putenv('JWT_SECRET');
+        unset($_ENV['JWT_SECRET']);
+        try {
+            file_put_contents(
+                $this->basePath . DIRECTORY_SEPARATOR . '.env',
+                "APP_ENV=local\nAPP_URL=http://localhost\n" .
+                "JWT_SECRET=change-this-to-a-32-char-random-string # change this\n"
+            );
+            $cmd = new KeyGenerateCommand($this->basePath);
+            $this->assertSame(0, $cmd->run([]));
+            $content = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
+            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}$/m', $content);
+            $this->assertStringNotContainsString('change-this-to-a-32-char-random-string', $content);
+        } finally {
+            $_ENV['APP_ENV'] = 'testing';
+            putenv('APP_ENV=testing');
+            $_ENV['JWT_SECRET'] = 'placeholder_jwt_secret_for_tests_only_0000';
+            putenv('JWT_SECRET=placeholder_jwt_secret_for_tests_only_0000');
+        }
     }
 
     public function testUpDownCommands(): void

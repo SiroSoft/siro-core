@@ -138,6 +138,21 @@ PHP
         $this->assertStringContainsString('Status: 200', $output);
     }
 
+    public function testWarningInsideDispatchBecomes500(): void
+    {
+        // P0-1 false-green: api:test dispatches in-process, so a warning
+        // the HTTP runtime turns into a 500 must not report 200 here.
+        $routes = (string) file_get_contents($this->basePath . '/routes/api.php');
+        file_put_contents(
+            $this->basePath . '/routes/api.php',
+            $routes . "\n\$router->get('/warn', function () {\n    trigger_error('boom', E_USER_WARNING);\n" .
+            "    return ['success' => true];\n});\n"
+        );
+        [$exit, $output] = $this->runCmd(['GET', '/warn']);
+        $this->assertSame(1, $exit);
+        $this->assertStringContainsString('Status: 500', $output);
+    }
+
     public function testPostWithJsonBodyFlag(): void
     {
         [$exit, $output] = $this->runCmd(['POST', '/echo', '--body={"name":"Test","price":5}']);
