@@ -24,6 +24,16 @@ final class MakeAuthCommand implements \Siro\Core\Commands\CommandInterface
     /** @param array<int, string> $args */
     public function run(array $args): int
     {
+        // P0-3: on a `siro new` project auth already exists (the template
+        // ships it). Re-running make:auth used to prompt for overwrites
+        // and hang on invisible stdin. Detect a complete install up front
+        // and exit cleanly without reading stdin at all.
+        if ($this->isAuthAlreadyInstalled()) {
+            $this->write('Auth already exists, skipped.');
+            $this->write('  AuthController, User model, services, migrations and routes are already present.');
+            return 0;
+        }
+
         $this->generateMigrations();
         $this->generateAuthController();
         $this->updateUserModel();
@@ -39,6 +49,42 @@ final class MakeAuthCommand implements \Siro\Core\Commands\CommandInterface
         $this->write('');
 
         return 0;
+    }
+
+    /**
+     * True when a complete auth system is already installed: controller,
+     * User model, both services, auth routes, and the three auth
+     * migrations. A partial install still runs the normal generators
+     * (per-file skips), so this only short-circuits the fully-done case.
+     */
+    private function isAuthAlreadyInstalled(): bool
+    {
+        foreach (
+            [
+                'app' . DIRECTORY_SEPARATOR . 'Controllers' . DIRECTORY_SEPARATOR . 'AuthController.php',
+                'app' . DIRECTORY_SEPARATOR . 'Models' . DIRECTORY_SEPARATOR . 'User.php',
+                'app' . DIRECTORY_SEPARATOR . 'Services' . DIRECTORY_SEPARATOR . 'UserService.php',
+                'app' . DIRECTORY_SEPARATOR . 'Services' . DIRECTORY_SEPARATOR . 'RefreshTokenService.php',
+            ] as $relative
+        ) {
+            if (!is_file($this->basePath . DIRECTORY_SEPARATOR . $relative)) {
+                return false;
+            }
+        }
+
+        $routesPath = $this->basePath . DIRECTORY_SEPARATOR . 'routes' . DIRECTORY_SEPARATOR . 'api.php';
+        if (!is_file($routesPath) || !str_contains((string) file_get_contents($routesPath), 'AuthController')) {
+            return false;
+        }
+
+        $migrationDir = $this->basePath . DIRECTORY_SEPARATOR . 'database' . DIRECTORY_SEPARATOR . 'migrations';
+        if (!is_dir($migrationDir)) {
+            return false;
+        }
+        $files = $this->scanMigrationFiles($migrationDir);
+        return $this->hasCreateUsersMigration($files)
+            && $this->hasRefreshTokensMigration($files)
+            && $this->hasAuthFieldsMigration($files);
     }
 
     private function generateMigrations(): void
@@ -669,7 +715,20 @@ final class User extends Model
         'name',
         'email',
         'password',
+        'role',
+        'status',
+        // System-managed auth fields (server-side only — never accept these
+        // from request input; UserService passes them explicitly). Every
+        // key UserService::createUser()/verifyEmail()/resetPassword() sets
+        // must be listed here, otherwise the fillable-discard warning
+        // becomes an HTTP 500 (see MakeCrudCommand P0-1).
+        'verification_token',
+        'email_verified_at',
+        'password_reset_token',
         'password_reset_expires_at',
+        'token_version',
+        'login_attempts',
+        'locked_until',
     ];
 }
 PHP;
@@ -729,14 +788,20 @@ final class UserService
             throw new \RuntimeException('Password hashing failed');
         }
 
+        // The first registered user is an admin (mirrors the template's
+        // UserService); later users are plain users. The users table is
+        // guaranteed to exist here: createUser only runs after migrate.
+        // No created_at: the model auto-manages $timestamps (P0-1 family).
+        $isFirstUser = DB::table('users')->count() === 0;
+
         $user = User::create([
             'name' => $data['name'] ?? '',
             'email' => strtolower(trim((string) ($data['email'] ?? ''))),
             'password' => $passwordHash,
             'status' => 1,
+            'role' => $isFirstUser ? 'admin' : 'user',
             'token_version' => 1,
             'verification_token' => hash('sha256', bin2hex(random_bytes(32))),
-            'created_at' => date('Y-m-d H:i:s'),
         ]);
 
         return $user;
@@ -1025,6 +1090,9 @@ return new class
             $t->string('email')->unique();
             $t->string('password');
             $t->smallint('status')->default(1);
+            // P0-5: --with-rbac needs a role to check ('auth:admin' 403s
+            // every user when the column does not exist).
+            $t->string('role', 50)->default('user');
             $t->integer('token_version')->default(1);
             $t->integer('login_attempts')->default(0);
             $t->timestamp('locked_until')->nullable();

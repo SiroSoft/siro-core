@@ -106,7 +106,7 @@ php siro --version          # Show version (1.5.0)
 | `make:controller` | Generate controller class | `php siro make:controller <name>` |
 | `make:model` | Generate Eloquent-style model | `php siro make:model <name>` |
 | `make:migration` | Generate database migration | `php siro make:migration <name>` |
-| `make:crud` | Full CRUD with model, migration, repository, service, controller, resource, routes, and feature test | `php siro make:crud <name> [--simple] [--seed] [--force] [--with-rbac] [--without-service] [--without-repository]` |
+| `make:crud` | Full CRUD with model, migration, repository, service, controller, resource, routes, and feature test | `php siro make:crud <name> [--simple] [--seed] [--force] [--with-rbac] [--public] [--without-service] [--without-repository]` |
 | `make:agent` | Generate an AI agent class (G9) **[EXPERIMENTAL]** | `php siro make:agent <name> [--force]` |
 | `make:tool` | Generate an AI tool class (G9) **[EXPERIMENTAL]** | `php siro make:tool <name> [--mutating] [--force]` |
 | `make:service` | Generate service class | `php siro make:service <name>` |
@@ -141,12 +141,35 @@ php siro make:crud products                  # Full CRUD with repository, servic
 php siro make:crud orders --simple           # Direct Model -> Controller CRUD, no service/repository
 php siro make:crud orders --seed             # CRUD + seeder
 php siro make:crud orders --with-rbac        # CRUD with admin RBAC on mutations
+php siro make:crud orders --public           # CRUD with fully public routes (no auth/throttle; warns)
 php siro make:crud orders --without-service  # Keep repository, skip service layer
 php siro make:auth                           # Generate login/register with JWT
 php siro make:openapi --with-swagger         # Generate Swagger UI docs
 php siro make:apikey "External App" read,write 365
 php siro make:oauth-client "Mobile App" --public --redirect-uri=myapp://callback --grants=authorization_code --scopes=read,write
 ```
+
+### `make:crud` — route protection, `--with-rbac`, `--public`
+
+Generated routes are **auth + throttle protected by default**
+(`['auth', 'throttle:60,1']` on reads, plus `JsonMiddleware` on
+mutations) — the same middleware the template's `products` resource
+uses. The generated feature test logs in before calling them (it
+registers a user via `/api/auth/register` + login and reuses the
+token), and `make:crud` also generates `phpunit.xml` when the project
+has none, so `vendor/bin/phpunit --testsuite=Feature`,
+`php siro test` and `composer test` work out of the box.
+
+- `--with-rbac`: mutations (`POST`/`PUT`/`DELETE`) additionally
+  require the `admin` role (`auth:admin`); reads stay open to any
+  authenticated user. The `users` table carries a `role` column and
+  the first registered user is an admin — promote another user with
+  `UPDATE users SET role = 'admin' WHERE email = '...'`. The generated
+  test logs in as a deterministic admin for this case.
+- `--public`: restores the old fully-public routes (no auth, no
+  throttle). The command prints a warning; use it only for public
+  read-only data, never for writable resources. `--public` ignores
+  `--with-rbac`.
 
 > Generator names are validated before they are used: a `make:*` name
 > containing a path separator, `..` or a NUL byte is rejected
@@ -176,7 +199,10 @@ It also generates `AuthController`, the `User` model, `UserService` /
 filename and content) and duplicates nothing — but if your app
 already has a `users` table from another migration, the
 `create_users_table` file is still skipped and only the missing ones
-are generated.
+are generated. When auth is already fully installed (controller,
+User model, services, migrations and routes all present — e.g. on a
+`siro new` project, which ships auth), `make:auth` prints
+`Auth already exists, skipped.` and exits 0 without prompting.
 
 ---
 
@@ -407,7 +433,9 @@ php siro deploy --init                    # First-time deploy setup
 ### Examples
 
 ```bash
-php siro key:generate                        # Generate 32-char base64 key
+php siro key:generate                        # Generate 32-char base64 key (idempotent outside production:
+                                             # re-running with an existing key prints "already exists" and exits 0;
+                                             # production still refuses without --force)
 php siro benchmark --iterations=100 --json   # Benchmark with JSON output
 php siro route:search user                   # Find all routes with "user"
 php siro doctor --prod                       # Production readiness check

@@ -119,4 +119,43 @@ final class TestingToolsTest extends TestCase
         $router = new Router();
         TestClient::through($router)->delete('/api/gone')->assertNotFound();
     }
+
+    public function testClientWarningInsideDispatchBecomes500(): void
+    {
+        // P0-1 false-green: a PHP warning raised inside dispatch (the same
+        // warning the HTTP runtime turns into a 500) must surface as a 500
+        // here too, not as the handler's success status.
+        $router = new Router();
+        $router->get('/api/warn', static function (): Response {
+            trigger_error('boom', E_USER_WARNING);
+            return Response::success(['ok' => true]);
+        });
+        TestClient::through($router)->get('/api/warn')->assertStatus(500);
+    }
+
+    public function testClientFillableDiscardWarningBecomes500(): void
+    {
+        // P0-1, model-level: the generated repository used to pass
+        // created_at to ::create() on a model whose $fillable lacks it.
+        // With APP_DEBUG=true the HTTP runtime turns that warning into a
+        // 500; the in-process client must report 500 too, not 201.
+        putenv('APP_DEBUG=true');
+        $_ENV['APP_DEBUG'] = 'true';
+        try {
+            $router = new Router();
+            $router->post('/api/tools', static function (): Response {
+                $user = ToolUser::create([
+                    'name' => 'Siro',
+                    'email' => 's@test.com',
+                    'created_at' => '2026-01-01 00:00:00',
+                ]);
+                return Response::created(['id' => $user->getAttribute('id')], 'Created');
+            });
+            TestClient::through($router)->postJson('/api/tools', [])->assertStatus(500);
+        } finally {
+            putenv('APP_DEBUG');
+            unset($_ENV['APP_DEBUG']);
+            Env::reset();
+        }
+    }
 }

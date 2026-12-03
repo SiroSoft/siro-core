@@ -73,7 +73,10 @@ final class {$class}
 
     public function store(array \$data): mixed
     {
-        return {$model}::create(\$data + ['created_at' => date('Y-m-d H:i:s')]);
+        // P0-1: the model auto-manages created_at/updated_at itself;
+        // passing created_at explicitly triggers a fillable-discard warning,
+        // which the HTTP runtime turns into a 500 (see MakeCrudCommand).
+        return {$model}::create(\$data);
     }
 
     public function update(int \$id, array \$data): mixed

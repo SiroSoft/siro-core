@@ -12,6 +12,7 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
 
     private bool $forceOverwrite = false;
     private bool $withRbac = false;
+    private bool $isPublic = false;
 
     /** @var list<string> files skipped because they already exist (F10) */
     private array $skippedFiles = [];
@@ -43,7 +44,7 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
 
         if ($resource === '') {
             $this
-                ->write('Usage: php siro make:crud <name> [--seed] [--simple] [--force] [--with-rbac] ' .
+                ->write('Usage: php siro make:crud <name> [--seed] [--simple] [--force] [--with-rbac] [--public] ' .
                 '[--without-service] [--without-repository]');
             return 1;
         }
@@ -60,6 +61,14 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
         $withSeed = in_array('--seed', $args, true);
         $withRbac = in_array('--with-rbac', $args, true);
         $this->withRbac = $withRbac;
+        // P0-5: generated routes are auth + throttle protected by default
+        // (like the template's products resource). --public keeps the old
+        // fully-public routes and prints a warning instead.
+        $this->isPublic = in_array('--public', $args, true);
+        if ($this->isPublic && $withRbac) {
+            $this->warn('--public was passed: --with-rbac is ignored, routes stay public.');
+        }
+        $resourceLower = strtolower($resource);
         $model = ucfirst($this->studly($this->singular($resource)));
         $classBase = $model;
 
@@ -137,6 +146,14 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
             $ok = false;
         }
 
+        // 9. PHPUnit config (P0-2): a generated project has no phpunit.xml,
+        // so the "Next steps" phpunit command, `php siro test` and
+        // `composer test` all failed out of the box. Generate one when the
+        // project has none.
+        if (!$this->generatePhpunitConfig()) {
+            $ok = false;
+        }
+
         // 9. Seeder (only with --seed)
         if ($withSeed) {
             if (!$this->generateSeeder($model, $table)) {
@@ -169,8 +186,8 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('');
             $step++;
             $this->write('  ' . $step . '. Test API:');
-            $this->write('     php siro api:test GET /api/' . $resource);
-            $this->write('     php siro api:test POST /api/' . $resource . ' --body name="test"');
+            $this->write('     php siro api:test GET /api/' . $resourceLower);
+            $this->write('     php siro api:test POST /api/' . $resourceLower . ' --body name="test"');
             $this->write('');
             $step++;
             $this->write('  ' . $step . '. Debug request:');
@@ -588,7 +605,11 @@ final class {$serviceName}
 
     public function create(array \$data): mixed
     {
-        return {$model}::create(\$data + ['created_at' => date('Y-m-d H:i:s')]);
+        // P0-1: the model auto-manages created_at/updated_at itself.
+        // Passing created_at explicitly used to trigger a fillable-discard
+        // warning, which the HTTP runtime turns into a 500 while api:test
+        // reported 201 (false-green). Keep ::create() to validated data only.
+        return {$model}::create(\$data);
     }
 
     public function update(int \$id, array \$data): mixed
@@ -691,7 +712,8 @@ final class {$repoName}
 
     public function store(array \$data): mixed
     {
-        return {$model}::create(\$data + ['created_at' => date('Y-m-d H:i:s')]);
+        // P0-1: see generateService() — never pass created_at explicitly.
+        return {$model}::create(\$data);
     }
 
     public function update(int \$id, array \$data): mixed
@@ -865,20 +887,34 @@ PHP);
             $content = $this->removeGeneratedRoutesBlock($content, $resource);
         }
 
-        $rbacMutation = $this->withRbac
-            ? "->middleware([JsonMiddleware::class, 'auth:admin'])"
-            : "->middleware([JsonMiddleware::class])";
+        // P0-5: generated routes are auth + throttle protected by default,
+        // exactly like the template's products resource
+        // (['auth', 'throttle:60,1']). --with-rbac additionally requires
+        // the admin role on mutations (the first registered user is an
+        // admin; other users get 403). --public restores the old
+        // fully-public routes and prints a warning instead.
+        if ($this->isPublic) {
+            $this->warn(
+                'WARNING: generated routes for ' . $resource . ' are PUBLIC (no auth, no throttle). ' .
+                'Anyone can read and write this resource. Re-run without --public to protect them.'
+            );
+            $readMw = '';
+            $mutMw = "\n        ->middleware([JsonMiddleware::class])";
+        } elseif ($this->withRbac) {
+            $readMw = "\n        ->middleware(['auth', 'throttle:60,1'])";
+            $mutMw = "\n        ->middleware([JsonMiddleware::class, 'auth:admin', 'throttle:60,1'])";
+        } else {
+            $readMw = "\n        ->middleware(['auth', 'throttle:60,1'])";
+            $mutMw = "\n        ->middleware([JsonMiddleware::class, 'auth', 'throttle:60,1'])";
+        }
 
         $routes = <<<PHP
     // Generated by: php siro make:crud {$resource}
-    \$router->get('/{$resourceLower}', [\App\Controllers\\{$controllerClass}::class, 'index']);
-    \$router->get('/{$resourceLower}/{id}', [\App\Controllers\\{$controllerClass}::class, 'show']);
-    \$router->post('/{$resourceLower}', [\App\Controllers\\{$controllerClass}::class, 'store'])
-        {$rbacMutation};
-    \$router->put('/{$resourceLower}/{id}', [\App\Controllers\\{$controllerClass}::class, 'update'])
-        {$rbacMutation};
-    \$router->delete('/{$resourceLower}/{id}', [\App\Controllers\\{$controllerClass}::class, 'delete'])
-        {$rbacMutation};
+    \$router->get('/{$resourceLower}', [\App\Controllers\\{$controllerClass}::class, 'index']){$readMw};
+    \$router->get('/{$resourceLower}/{id}', [\App\Controllers\\{$controllerClass}::class, 'show']){$readMw};
+    \$router->post('/{$resourceLower}', [\App\Controllers\\{$controllerClass}::class, 'store']){$mutMw};
+    \$router->put('/{$resourceLower}/{id}', [\App\Controllers\\{$controllerClass}::class, 'update']){$mutMw};
+    \$router->delete('/{$resourceLower}/{id}', [\App\Controllers\\{$controllerClass}::class, 'delete']){$mutMw};
 
 PHP;
 
@@ -915,7 +951,52 @@ PHP;
             mkdir($dir, 0775, true);
         }
 
-        $endpoint = '/api/' . $resource;
+        // P0-2: the route is lowercase singular (/api/widget), never the
+        // raw resource case (/api/Widget) the old template used.
+        $resourceLower = strtolower($resource);
+        $endpoint = '/api/' . $resourceLower;
+
+        // P0-5: routes are auth-protected by default, so the generated test
+        // must log in (like the template's ProductTest). --public keeps the
+        // old unauthenticated test; --with-rbac logs in as a deterministic
+        // admin instead of relying on the first-registered user.
+        $headers = '';
+        $roleUse = '';
+        $authSetup = '';
+        if (!$this->isPublic) {
+            $headers = ', self::$authHeaders';
+            if ($this->withRbac) {
+                $roleUse = "\nuse App\\Role;";
+                $authNote = '            // Mutations require the admin role: register a deterministic' . "\n" .
+                    '            // admin instead of relying on the first-registered user.' . "\n";
+                $authLine = 'self::$authHeaders = $this->registerUser(\'' . $resourceLower .
+                    '\', Role::ADMIN)[\'headers\'];';
+            } else {
+                $authNote = '';
+                $authLine = '$app = $this->createApp();' . "\n" .
+                    '            self::$authHeaders = $this->authenticate($app);';
+            }
+            $authSetup = <<<'PHP'
+    /** @var array<string, string> */
+    private static array $authHeaders = [];
+    private static bool $initialized = false;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        if (!self::$initialized) {
+            self::$initialized = true;
+            $dbFile = dirname(__DIR__, 2) . '/storage/tests/' . str_replace('\\', '_', static::class) . '.db';
+            if (is_file($dbFile)) {
+                @unlink($dbFile);
+            }
+__AUTH__
+        }
+    }
+
+PHP;
+            $authSetup = str_replace('__AUTH__', $authNote . '            ' . $authLine, $authSetup);
+        }
 
         file_put_contents($path, <<<PHP
 <?php
@@ -924,52 +1005,52 @@ declare(strict_types=1);
 
 namespace App\Tests\Feature;
 
-use App\Tests\TestCase;
+use App\Tests\TestCase;{$roleUse}
 
 final class {$className} extends TestCase
 {
-    public function testIndexReturns200(): void
+{$authSetup}    public function testIndexReturns200(): void
     {
-        \$this->get('{$endpoint}')->assertOk();
+        \$this->get('{$endpoint}'{$headers})->assertOk();
     }
 
     public function testShowReturns404ForInvalidId(): void
     {
-        \$this->get('{$endpoint}/999')->assertNotFound();
+        \$this->get('{$endpoint}/999'{$headers})->assertNotFound();
     }
 
     public function testStoreReturns201WithValidData(): void
     {
-        \$this->post('{$endpoint}', ['name' => 'Test {$model}'])->assertCreated();
+        \$this->post('{$endpoint}', ['name' => 'Test {$model}']{$headers})->assertCreated();
     }
 
     public function testStoreReturns422WithoutRequiredFields(): void
     {
-        \$this->post('{$endpoint}', [])->assertValidationError();
+        \$this->post('{$endpoint}', []{$headers})->assertValidationError();
     }
 
     public function testUpdateReturns200ForExistingRecord(): void
     {
-        \$response = \$this->post('{$endpoint}', ['name' => 'Test {$model}']);
-        \$id = \$response->json('data.id');
-        \$this->put('{$endpoint}/' . \$id, ['name' => 'Updated {$model}'])->assertOk();
+        \$response = \$this->post('{$endpoint}', ['name' => 'Test {$model}']{$headers});
+        \$id = (int) (\$response->json()['data']['id'] ?? 0);
+        \$this->put('{$endpoint}/' . \$id, ['name' => 'Updated {$model}']{$headers})->assertOk();
     }
 
     public function testUpdateReturns404ForUnknownId(): void
     {
-        \$this->put('{$endpoint}/999999', ['name' => 'Updated {$model}'])->assertNotFound();
+        \$this->put('{$endpoint}/999999', ['name' => 'Updated {$model}']{$headers})->assertNotFound();
     }
 
     public function testDeleteReturns200ForExistingRecord(): void
     {
-        \$response = \$this->post('{$endpoint}', ['name' => 'Delete {$model}']);
-        \$id = \$response->json('data.id');
-        \$this->delete('{$endpoint}/' . \$id)->assertOk();
+        \$response = \$this->post('{$endpoint}', ['name' => 'Delete {$model}']{$headers});
+        \$id = (int) (\$response->json()['data']['id'] ?? 0);
+        \$this->delete('{$endpoint}/' . \$id{$headers})->assertOk();
     }
 
     public function testDeleteReturns404ForUnknownId(): void
     {
-        \$this->delete('{$endpoint}/999999')->assertNotFound();
+        \$this->delete('{$endpoint}/999999'{$headers})->assertNotFound();
     }
 }
 
@@ -977,5 +1058,136 @@ PHP);
         $this->write('Generated: tests/Feature/' . $className . '.php');
         $this->write('  Run: vendor/bin/phpunit --testsuite=Feature --filter=' . $className);
         return true;
+    }
+
+    /**
+     * P0-2: generate phpunit.xml when the project has none, so the
+     * "Next steps" phpunit command, `php siro test` and `composer test`
+     * work out of the box. Never overwrites an existing
+     * phpunit.xml(.dist).
+     */
+    private function generatePhpunitConfig(): bool
+    {
+        $xmlPath = $this->basePath . DIRECTORY_SEPARATOR . 'phpunit.xml';
+        $distPath = $this->basePath . DIRECTORY_SEPARATOR . 'phpunit.xml.dist';
+        if (is_file($xmlPath) || is_file($distPath)) {
+            $this->write('Exists: phpunit.xml (skipped)');
+            return true;
+        }
+
+        if (!is_file($this->basePath . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'bootstrap.php')) {
+            $this->generateTestBootstrap();
+        }
+
+        // Suites for the directories that actually exist. The template
+        // ships lowercase tests/unit etc.; make:crud itself creates
+        // tests/Feature. A suite lists every existing case variant so
+        // bare `vendor/bin/phpunit` runs the project's whole suite.
+        $suites = [];
+        foreach (
+            [
+                'Feature' => ['tests/Feature', 'tests/feature'],
+                'Unit' => ['tests/Unit', 'tests/unit'],
+                'Integration' => ['tests/Integration', 'tests/integration'],
+                'EdgeCase' => ['tests/EdgeCase', 'tests/edge_case'],
+                'Cli' => ['tests/Cli', 'tests/cli'],
+            ] as $name => $candidates
+        ) {
+            $dirs = [];
+            foreach ($candidates as $dir) {
+                if (is_dir($this->basePath . DIRECTORY_SEPARATOR . $dir)) {
+                    $dirs[] = $dir;
+                }
+            }
+            if ($dirs !== []) {
+                $suites[$name] = $dirs;
+            }
+        }
+        if ($suites === []) {
+            $suites = ['Feature' => ['tests/Feature']];
+        }
+
+        $suiteXml = '';
+        foreach ($suites as $name => $dirs) {
+            $suiteXml .= '        <testsuite name="' . $name . '">' . "\n";
+            foreach ($dirs as $dir) {
+                $suiteXml .= '            <directory suffix="Test.php">' . $dir . '</directory>' . "\n";
+            }
+            $suiteXml .= '        </testsuite>' . "\n";
+        }
+
+        $xml = <<<XML
+<?xml version="1.0" encoding="UTF-8"?>
+
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/11.5/phpunit.xsd"
+         bootstrap="tests/bootstrap.php"
+         colors="true"
+         cacheDirectory=".phpunit.cache"
+         failOnWarning="false">
+
+    <testsuites>
+{$suiteXml}    </testsuites>
+
+</phpunit>
+
+XML;
+        if (file_put_contents($xmlPath, $xml) === false) {
+            $this->error('Could not write phpunit.xml.');
+            return false;
+        }
+        $this->write('Generated: phpunit.xml');
+        return true;
+    }
+
+    /**
+     * Minimal tests/bootstrap.php for projects that have none (the
+     * `siro new` template ships one; a bare project running make:crud
+     * does not). Mirrors the template bootstrap: autoload + the
+     * App\Tests autoloader + APP_ENV=testing.
+     */
+    private function generateTestBootstrap(): void
+    {
+        $path = $this->basePath . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'bootstrap.php';
+        $dir = dirname($path);
+        if (!is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+
+        file_put_contents($path, <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+define('BASE_PATH', dirname(__DIR__));
+
+require_once __DIR__ . '/../vendor/autoload.php';
+
+// Register tests namespace for PHPUnit test cases
+spl_autoload_register(function (string $class): void {
+    $prefix = 'App\\Tests\\';
+    if (strncmp($class, $prefix, strlen($prefix)) !== 0) {
+        return;
+    }
+    $relativeClass = substr($class, strlen($prefix));
+    $file = __DIR__ . DIRECTORY_SEPARATOR . str_replace('\\', DIRECTORY_SEPARATOR, $relativeClass) . '.php';
+    if (is_file($file)) {
+        require $file;
+    }
+});
+
+date_default_timezone_set('UTC');
+error_reporting(E_ALL);
+
+// Test runs are always the "testing" environment, even on a fresh checkout
+// with no .env file. Only set it when the real environment does not
+// already define APP_ENV, so CI or a developer override still wins.
+if (getenv('APP_ENV') === false && !array_key_exists('APP_ENV', $_ENV)) {
+    $_ENV['APP_ENV'] = 'testing';
+    putenv('APP_ENV=testing');
+}
+
+PHP);
+        $this->write('Generated: tests/bootstrap.php');
     }
 }

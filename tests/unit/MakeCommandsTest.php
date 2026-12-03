@@ -177,6 +177,11 @@ final class MakeCommandsTest extends TestCase
         [$exit, $output] = $this->runCmd(\Siro\Core\Commands\MakeServiceCommand::class, ['UserService']);
         $this->assertSame(0, $exit, $output);
         $this->assertFileExists($this->basePath . '/app/Services/UserService.php');
+        // P0-1: never pass created_at to ::create() (fillable-discard
+        // warning becomes an HTTP 500 while api:test reports 201).
+        $service = (string) file_get_contents($this->basePath . '/app/Services/UserService.php');
+        $this->assertStringContainsString('::create($data)', $service);
+        $this->assertStringNotContainsString("created_at' => date", $service);
     }
 
     public function testMakeRepository(): void
@@ -184,6 +189,10 @@ final class MakeCommandsTest extends TestCase
         [$exit, $output] = $this->runCmd(\Siro\Core\Commands\MakeRepositoryCommand::class, ['UserRepository']);
         $this->assertSame(0, $exit, $output);
         $this->assertFileExists($this->basePath . '/app/Repositories/UserRepository.php');
+        // P0-1: same rule as the service (see testMakeService).
+        $repo = (string) file_get_contents($this->basePath . '/app/Repositories/UserRepository.php');
+        $this->assertStringContainsString('::create($data)', $repo);
+        $this->assertStringNotContainsString("created_at' => date", $repo);
     }
 
     public function testMakeRequest(): void

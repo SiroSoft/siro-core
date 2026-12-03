@@ -629,10 +629,26 @@ final class ApiTestCommand implements \Siro\Core\Commands\CommandInterface
                 }
             }
 
+            // P0-1 false-green: the HTTP runtime (public/index.php) turns
+            // PHP warnings into ErrorExceptions (→ 500), but this in-process
+            // dispatch had no error handler, so the same warning was
+            // swallowed and api:test reported 201. Install the same
+            // warning → exception handler around the dispatch so api:test
+            // sees the status real clients see.
+            set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
+                if (!(error_reporting() & $severity)) {
+                    return false;
+                }
+                throw new \ErrorException($message, 0, $severity, $file, $line);
+            });
             try {
                 $response = $app->router->dispatch($request);
             } catch (ValidationException $e) {
                 $response = $e->toResponse();
+            } catch (\ErrorException $e) {
+                $response = Response::error('Internal Server Error', 500);
+            } finally {
+                restore_error_handler();
             }
 
             $statusCode = $response->statusCode();
