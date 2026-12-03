@@ -97,6 +97,12 @@ final class CoverageCoreMiscTest extends TestCase
 
     public function testSignedRoundTrip(): void
     {
+        // Hermetic: the full suite leaks APP_URL=http://localhost into
+        // $_ENV (CommandSmokeTest boots temp apps from .env files and
+        // Env::reset() does not remove keys Env::load() wrote). Pin the
+        // default explicitly so this test does not depend on run order.
+        $_ENV['APP_URL'] = 'http://localhost:8080';
+        putenv('APP_URL=http://localhost:8080');
         $url = URL::signed('/invite', ['id' => 5]);
         $this->assertStringStartsWith('http://localhost:8080/invite?payload=', $url);
         [$payload, $signature] = self::splitSigned($url);
