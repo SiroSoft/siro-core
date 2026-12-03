@@ -8,6 +8,14 @@ $trackedFiles = $tracked === '' ? [] : preg_split('/\R/', $tracked);
 $trackedFiles = array_values(array_filter($trackedFiles ?: [], static fn (string $file): bool => $file !== ''));
 
 $forbiddenTracked = array_values(array_filter($trackedFiles, static function (string $file): bool {
+    // Test fixtures are never shipped in the release phar: the
+    // contract-app fixture is a complete skeleton app, so it legitimately
+    // carries its own .env and storage/logs protection files (.htaccess,
+    // web.config, nginx-deny.conf). Flagging them broke the Release Gate
+    // (CI 1 Dec 2026) with no release impact.
+    if (str_starts_with($file, 'tests/')) {
+        return false;
+    }
     return preg_match('/(^|\/)(\.env(?:\.|$)|.*\.(log|sqlite|db|phar))$/i', $file) === 1
         || preg_match('/(^|\/)(storage|coverage|rate_limit|tools\/.*\/(storage|results))($|\/)/i', $file) === 1;
 }));

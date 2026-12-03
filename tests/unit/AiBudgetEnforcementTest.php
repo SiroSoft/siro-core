@@ -534,8 +534,12 @@ final class AiBudgetEnforcementTest extends TestCase
      */
     private function runTwoReserves(string $worker, string $storePath, int $limit, int $tokens): array
     {
+        // Null device is platform-specific: /dev/null does not exist on
+        // Windows, where proc_open returns false outright (3 Dec 2026:
+        // testParallelReserveCannotExceedLimit failed on windows-latest).
+        $nul = DIRECTORY_SEPARATOR === '\\' ? 'NUL' : '/dev/null';
         $descriptors = [
-            ['file', '/dev/null', 'r'],
+            ['file', $nul, 'r'],
             ['pipe', 'w'],
             ['pipe', 'w'],
         ];

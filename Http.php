@@ -993,7 +993,12 @@ final class Http
 
     /** Extract the LAST Location header value from a raw header block (R3A-N3).
      * get() and stream() now agree: on a multi-Location response the last
-     * header wins, matching curl's FOLLOWLOCATION behaviour. */
+     * header wins, matching curl's FOLLOWLOCATION behaviour — on transports
+     * that deliver the headers (libcurl <= 8.5). libcurl >= 8.17 (curl PR
+     * #19134) rejects a second differing Location header at the transfer
+     * level, so on those transports the request fails closed with
+     * "Multiple Location headers" before this code ever runs; the
+     * invariant in both cases is that the FIRST Location is never followed. */
     private static function extractLocation(string $rawHeaders): ?string
     {
         if (preg_match_all('/^Location:\s*(.+?)\s*$/mi', $rawHeaders, $m) === false || $m[1] === []) {

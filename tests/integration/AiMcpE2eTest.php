@@ -50,8 +50,12 @@ final class AiMcpE2eTest extends TestCase
         // stderr is redirected onto the stdout handle (not a second 'w'
         // open of the same file — two truncating handles would clobber
         // each other's offsets).
+        // Null device is platform-specific: /dev/null does not exist on
+        // Windows, where proc_open fails outright (3 Dec 2026: the mock
+        // MCP server never started on windows-latest).
+        $nul = DIRECTORY_SEPARATOR === '\\' ? 'NUL' : '/dev/null';
         $descriptors = [
-            0 => ['file', '/dev/null', 'r'],
+            0 => ['file', $nul, 'r'],
             1 => ['file', self::$logFile, 'w'],
             2 => ['redirect', 1],
         ];

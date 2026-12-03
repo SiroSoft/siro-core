@@ -370,8 +370,13 @@ final class WebhookDeliveryTest extends TestCase
         // purges connections before forking).
         Database::purgeAll();
         $worker = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'fixtures' . DIRECTORY_SEPARATOR . 'webhook-worker.php';
-        $cmd = 'timeout 30 php8.4 ' . escapeshellarg($worker) . ' ' . escapeshellarg($dbFile) . ' ' . $maxCalls .
-            ' 2>&1';
+        // PHP_BINARY, not a hardcoded `php8.4` (absent on macOS/Windows
+        // runners); `timeout` is GNU coreutils, also absent there — use it
+        // only when the binary exists, the worker is bounded by $maxCalls.
+        $hasTimeout = trim((string) shell_exec('command -v timeout 2>/dev/null')) !== '';
+        $timeout = $hasTimeout ? 'timeout 30 ' : '';
+        $cmd = $timeout . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($worker)
+            . ' ' . escapeshellarg($dbFile) . ' ' . $maxCalls . ' 2>&1';
         $output = [];
         $code = 0;
         exec($cmd, $output, $code);
@@ -408,8 +413,12 @@ final class WebhookDeliveryTest extends TestCase
 
         $receiver = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'fixtures' . DIRECTORY_SEPARATOR . 'webhook-receiver.php';
         $docroot = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'fixtures';
-        $descriptors = [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'],
-            2 => ['file', '/dev/null', 'w']];
+        // Null device is platform-specific: /dev/null does not exist on
+        // Windows, where proc_open fails outright (3 Dec 2026: the
+        // webhook receiver never started on windows-latest).
+        $nul = DIRECTORY_SEPARATOR === '\\' ? 'NUL' : '/dev/null';
+        $descriptors = [0 => ['file', $nul, 'r'], 1 => ['file', $nul, 'w'],
+            2 => ['file', $nul, 'w']];
         $env = [
             'PATH' => (string) getenv('PATH'),
             'WEBHOOK_TEST_SECRET' => self::SECRET,
@@ -417,7 +426,7 @@ final class WebhookDeliveryTest extends TestCase
             'WEBHOOK_TEST_ALWAYS_FAIL' => $alwaysFail ? '1' : '0',
         ];
         $process = proc_open(
-            ['php8.4', '-S', '127.0.0.1:' . $port, '-t', $docroot, $receiver],
+            [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $docroot, $receiver],
             $descriptors,
             $pipes,
             $docroot,

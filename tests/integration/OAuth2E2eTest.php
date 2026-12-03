@@ -62,22 +62,11 @@ final class OAuth2E2eTest extends TestCase
         ]);
         file_put_contents(self::$tmpDir . '/.env', $env);
 
-        // Free port.
-        $sock = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
-        socket_bind($sock, '127.0.0.1', 0);
-        socket_getsockname($sock, $addr, $port);
-        socket_close($sock);
-        self::$port = (int) $port;
-
-        // Clients in the server's DB (before the server starts).
+        // DB + the port-independent public client, once. The confidential
+        // client (whose redirect URI embeds the port) is created per
+        // server-start attempt below.
         Database::configure(['driver' => 'sqlite', 'database' => $dbFile]);
         AuthorizationServer::createTables();
-        self::$client = OAuthClient::create([
-            'name' => 'E2E Partner',
-            'redirect_uris' => ['http://127.0.0.1:' . self::$port . '/callback'],
-            'grants' => ['authorization_code', 'client_credentials', 'refresh_token'],
-            'scopes' => ['read'],
-        ]);
         self::$publicClient = OAuthClient::create([
             'name' => 'E2E Mobile',
             'redirect_uris' => ['myapp://callback'],
@@ -85,46 +74,101 @@ final class OAuth2E2eTest extends TestCase
             'scopes' => ['read'],
             'is_confidential' => false,
         ]);
-        Database::purgeAll();
 
         // Start the real HTTP server (array form: no sh -c, no orphan).
+        // Retried up to 3 times with a fresh port each time: php -S
+        // failed to listen twice on windows-latest (3 Dec 2026, ports
+        // 18270 then OS-assigned 50364, both reported free beforehand),
+        // so a single attempt is not robust enough on that runner.
+        // The server inherits the parent environment (plus
+        // SIRO_VENDOR_AUTOLOAD via putenv): the old code passed only
+        // PATH + SIRO_VENDOR_AUTOLOAD, stripping Windows system vars.
         $log = self::$tmpDir . '/server.log';
+        // Null device is platform-specific: /dev/null does not exist on
+        // Windows, where proc_open fails outright (3 Dec 2026: the
+        // OAuth2 server never started on windows-latest).
+        $nul = DIRECTORY_SEPARATOR === '\\' ? 'NUL' : '/dev/null';
         $descriptors = [
-            0 => ['file', '/dev/null', 'r'],
+            0 => ['file', $nul, 'r'],
             1 => ['file', $log, 'w'],
             2 => ['file', $log, 'w'],
         ];
-        $envVars = [
-            'PATH' => (string) getenv('PATH'),
-            'SIRO_VENDOR_AUTOLOAD' => dirname(__DIR__, 2) . '/vendor/autoload.php',
-        ];
-        $proc = proc_open(
-            [PHP_BINARY, '-S', '127.0.0.1:' . self::$port, '-t', self::$tmpDir . '/public'],
-            $descriptors,
-            $pipes,
-            self::$tmpDir,
-            $envVars,
-        );
-        if (!is_resource($proc)) {
-            self::fail('Failed to start php -S for OAuth2 E2E tests');
-        }
-        self::$serverProc = $proc;
-
-        $deadline = time() + 15;
+        putenv('SIRO_VENDOR_AUTOLOAD=' . dirname(__DIR__, 2) . '/vendor/autoload.php');
+        $lastLog = '';
         $up = false;
-        while (time() < $deadline) {
-            $conn = @fsockopen('127.0.0.1', self::$port, $errno, $errstr, 1);
-            if ($conn !== false) {
-                fclose($conn);
-                $up = true;
+        for ($attempt = 0; $attempt < 3 && !$up; $attempt++) {
+            self::$port = self::pickFreePort();
+            self::$client = OAuthClient::create([
+                'name' => 'E2E Partner',
+                'redirect_uris' => ['http://127.0.0.1:' . self::$port . '/callback'],
+                'grants' => ['authorization_code', 'client_credentials', 'refresh_token'],
+                'scopes' => ['read'],
+            ]);
+            Database::purgeAll();
+            $proc = proc_open(
+                [PHP_BINARY, '-S', '127.0.0.1:' . self::$port, '-t', self::$tmpDir . '/public'],
+                $descriptors,
+                $pipes,
+                self::$tmpDir
+            );
+            if (!is_resource($proc)) {
+                $lastLog = 'proc_open failed to start php -S';
+                continue;
+            }
+            self::$serverProc = $proc;
+            $deadline = time() + 5;
+            while (time() < $deadline) {
+                $conn = @fsockopen('127.0.0.1', self::$port, $errno, $errstr, 1);
+                if ($conn !== false) {
+                    fclose($conn);
+                    $up = true;
+                    break;
+                }
+                usleep(200000);
+            }
+            if ($up) {
                 break;
             }
-            usleep(200000);
+            $lastLog = is_file($log) ? (string) file_get_contents($log) : '';
+            proc_terminate($proc);
+            proc_close($proc);
+            self::$serverProc = null;
         }
         if (!$up) {
-            $logContents = is_file($log) ? (string) file_get_contents($log) : '';
-            self::fail('OAuth2 E2E server did not come up on port ' . self::$port . ': ' . $logContents);
+            // Diagnostic: was the last port actually busy, or did php -S
+            // fail to bind a free port? Reported in the failure message
+            // so the next CI run says which.
+            $reprobe = @stream_socket_server('tcp://127.0.0.1:' . self::$port, $errno, $errstr);
+            $busy = $reprobe === false
+                ? 'port ' . self::$port . ' is busy/unbindable from this process'
+                : 'port ' . self::$port . ' binds fine from this process';
+            if (is_resource($reprobe)) {
+                fclose($reprobe);
+            }
+            self::fail('OAuth2 E2E server did not come up after 3 attempts; last port '
+                . self::$port . ' (' . $busy . '); last server log: ' . $lastLog);
         }
+    }
+
+    /**
+     * Pick a free port atomically: the OS assigns it (bind port 0 via
+     * stream_socket_server, core PHP — no ext-sockets needed). A
+     * connect-probe cannot see excluded port ranges or TIME_WAIT
+     * leftovers, and the OS never hands those out for port 0.
+     */
+    private static function pickFreePort(): int
+    {
+        $probe = @stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        if ($probe === false) {
+            self::fail('Could not allocate a free port for the OAuth2 server.');
+        }
+        $local = (string) stream_socket_get_name($probe, false);
+        fclose($probe);
+        $port = (int) substr($local, (int) strrpos($local, ':') + 1);
+        if ($port <= 0) {
+            self::fail('Could not read the allocated port for the OAuth2 server.');
+        }
+        return $port;
     }
 
     public static function tearDownAfterClass(): void
@@ -134,6 +178,7 @@ final class OAuth2E2eTest extends TestCase
             proc_close(self::$serverProc);
             self::$serverProc = null;
         }
+        putenv('SIRO_VENDOR_AUTOLOAD');
         Database::purgeAll();
         if (self::$tmpDir !== '' && is_dir(self::$tmpDir)) {
             self::deleteDir(self::$tmpDir);
@@ -156,16 +201,35 @@ final class OAuth2E2eTest extends TestCase
             $args[] = http_build_query($data);
         }
         $args[] = $url;
-        $cmd = implode(' ', array_map('escapeshellarg', $args));
-        $lines = [];
-        exec($cmd, $lines, $code);
-        $raw = implode("\n", $lines);
+        // proc_open array form, not exec()+escapeshellarg(): on Windows,
+        // escapeshellarg() replaces % with spaces, which corrupts any URL
+        // or body containing %XX sequences — every authorize request's
+        // redirect_uri (myapp%3A%2F%2Fcallback, http%3A%2F%2F...) — so
+        // curl rejects the URL and returns no response (status 0), while
+        // %-free token/API requests work fine (3 Dec 2026). Array form
+        // bypasses cmd.exe entirely, so % passes through verbatim.
+        $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $process = proc_open($args, $descriptors, $pipes);
+        if (!is_resource($process)) {
+            return ['status' => 0, 'headers' => [], 'body' => 'could not start curl', 'json' => null];
+        }
+        fclose($pipes[0]);
+        $raw = (string) stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($process);
         $parts = preg_split("/\r?\n\r?\n/", $raw, 2);
         $head = $parts[0] ?? '';
         $body = $parts[1] ?? '';
         $status = 0;
         if (preg_match('/^HTTP\/\S+\s+(\d{3})/m', $head, $m) === 1) {
             $status = (int) $m[1];
+        }
+        if ($status === 0 && trim($stderr) !== '') {
+            // Surface curl's own error (e.g. connection refused) in the
+            // assertion message instead of an empty body.
+            $body = trim($stderr);
         }
         $responseHeaders = [];
         foreach (explode("\n", $head) as $line) {

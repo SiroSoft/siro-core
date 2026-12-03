@@ -42,7 +42,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql, sodium
           coverage: none
       - name: Validate composer.json
         run: composer validate --no-check-all --no-check-publish
@@ -181,7 +181,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_mysql, pdo_pgsql, json, mbstring, openssl, fileinfo, curl
+          extensions: pdo, pdo_mysql, pdo_pgsql, json, mbstring, openssl, fileinfo, curl, sodium
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
       - name: Verify ${{ matrix.db }} connection
@@ -207,7 +207,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql, sodium
           coverage: none
       - name: Cache dependencies
         uses: actions/cache@v4
@@ -248,7 +248,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium
       - name: PHP syntax check
         shell: bash
         run: |
@@ -269,7 +269,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql, sodium
           coverage: none
       - name: Cache dependencies
         uses: actions/cache@v4
@@ -296,7 +296,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium
           coverage: xdebug
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
@@ -357,7 +357,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, redis
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, redis, sodium
           coverage: xdebug
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
@@ -404,7 +404,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
       - name: Run benchmarks
@@ -414,13 +414,29 @@ jobs:
     name: Release Gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The release check includes the MySQL migration gate, which connects
+    # to 127.0.0.1:3306 as root with an empty password. Without a MySQL
+    # service the gate fails at "Connect to MySQL" — masked until 3 Dec
+    # 2026 by the earlier release-hygiene failure. Same service shape as
+    # the DB smoke job.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: test_siro
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
       - name: Run release technical gate
