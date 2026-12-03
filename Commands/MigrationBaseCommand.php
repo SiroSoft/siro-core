@@ -117,7 +117,10 @@ trait MigrationBaseCommand
 
         try {
             return Database::connection();
-        } catch (\PDOException $e) {
+        } catch (\Throwable $e) {
+            // See MigrateFreshCommand: Database::connection() throws
+            // DB\DatabaseConnectionException (RuntimeException), not
+            // PDOException — the old catch never fired.
             fwrite(STDERR, "Error: Cannot connect to database\n");
             fwrite(STDERR, "Details: " . $e->getMessage() . "\n");
             fwrite(STDERR, "\nPlease check:\n");

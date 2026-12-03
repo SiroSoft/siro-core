@@ -104,7 +104,10 @@ final class MigrateResetCommand implements \Siro\Core\Commands\CommandInterface
 
         try {
             return Database::connection();
-        } catch (\PDOException $e) {
+        } catch (\Throwable $e) {
+            // See MigrateFreshCommand: Database::connection() throws
+            // DB\DatabaseConnectionException (RuntimeException), not
+            // PDOException — the old catch never fired.
             fwrite(STDERR, "Error: Cannot connect to database\n");
             fwrite(STDERR, "Details: " . $e->getMessage() . "\n");
             exit(1);
