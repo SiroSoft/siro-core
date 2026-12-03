@@ -23,6 +23,13 @@ php benchmark.php --json
 # Cold boot time measurement
 php scripts/bench-boot.php
 
+# Reproducible HTTP bench (P0-8): hello / CRUD / auth vs a real php -S server
+php scripts/bench-http.php
+# or: composer bench:http
+# Options: --duration=10 --concurrency=10 --workloads=hello,crud,auth
+#          --port=8123 --log=docs/bench-logs/my-run.json --no-log --keep-tmp
+# Raw JSON log per run is written to docs/bench-logs/bench-YYYYMMDD-HHMMSS.json
+
 # Real HTTP load test (k6, against a staging app — see scripts/loadtest-report-1.5.0.md)
 BASE_URL=http://127.0.0.1:8080 API_KEY=<key> VUS=10 STEADY=20s k6 run scripts/loadtest-k6.js
 ```
@@ -82,6 +89,32 @@ Per-endpoint p50 at 10 VU (quiet): `/` 325 ms, `/health` 387 ms, `/api/v2/produc
 | Max boot time | 60–120 ms | Contention spikes |
 
 `bench-boot.php` measures a cold boot per iteration (env reset + config cache cleared, `new App()` + `boot()`). The minimum (~2 ms) is the representative figure on this VM; the average is inflated by the shared CPU. For reference, the historical Windows/OPcache-off number was 2.40 ms avg.
+
+---
+
+## HTTP bench suite — reproducible in-repo (P0-8, 3 Dec 2026)
+
+`php scripts/bench-http.php` (or `composer bench:http`) starts a real `php -S`
+server on the fix branch and drives it with curl_multi: 10 s per workload,
+concurrency 10, 0 errors in every run below. Each request runs the full
+per-request path (`App::boot()` → routes → `App::run()`); the CRUD workload
+reads 12 seeded SQLite products, the auth workload validates an `X-Api-Key`
+against the seeded SQLite DB (SHA-256 lookup + bcrypt verify) through
+`ApiKeyMiddleware`. Raw per-request latencies: `docs/bench-logs/bench-20261203-133114.json`
+(round 1) and `docs/bench-logs/bench-20261203-133158.json` (round 2).
+
+| Workload | Round 1 req/s (load 9.4 → 10.4) | Round 2 req/s (load 10.1 → 9.2) | p50 / p95 (ms), round 2 |
+|----------|-----------:|-----------:|------------:|
+| hello (`GET /bench/hello`) | **201.1** | **322.8** | 18.6 / 73.0 |
+| CRUD (`GET /bench/products`, 12 rows) | **148.0** | **302.8** | 22.6 / 78.7 |
+| auth (`GET /bench/me`, ApiKey) | **1.1** | **1.4** | 7,570 / 8,158 |
+
+How to read these numbers:
+
+- **php -S is single-threaded**, so req/s here is ~1/service time and p50 latency is inflated by queueing (10 in flight against 1 worker). Compare runs on the same machine; do not quote these as production capacity.
+- **The two rounds differ by up to ~2× on hello/CRUD** (201 → 323 req/s) at nearly the same load average — the VM is shared with other lanes' test suites, and the numbers move with whatever else is running. Treat them as a baseline band, not a point estimate. Re-run on a quiet host (load < 1) for absolute numbers.
+- **Auth is bcrypt-dominated, not framework-dominated.** The stock `ApiKey::validate()` runs `password_verify()` (bcrypt) on every request; an isolated `password_verify` measured **~1,662 ms** on this loaded VM (1.5 shared vCPUs, load ~14), so auth service time is ~1–2 s and req/s stays ~1. The evaluation lane's auth number used JWT (HMAC verify, microseconds) instead — the two auth workloads are not comparable. If auth throughput matters, the lever is the ApiKey verification cost (e.g. cache the SHA-256 lookup, cost the bcrypt), not routing.
+- **FrankenPHP / RoadRunner: not available on this machine** (`which frankenphp roadrunner` finds neither), so no multi-worker baseline exists yet. The suite is ready for them: re-run the same command behind either server once a binary is available and append the round to this table.
 
 ---
 

@@ -89,4 +89,96 @@ final class ApiKeyTest extends TestCase
         $keys = ApiKey::listForUser(1);
         $this->assertCount(2, $keys);
     }
+
+    public function testCreateWithPlanPersists(): void
+    {
+        $result = ApiKey::create('Partner', 'read,write', 1, 0, 'partner');
+        $this->assertSame('partner', $result['plan']);
+
+        $key = ApiKey::validate($result['token']);
+        $this->assertNotNull($key);
+        $this->assertSame('partner', $key['plan']);
+    }
+
+    public function testCreateDefaultsToFreePlan(): void
+    {
+        $result = ApiKey::create('Plain', 'read', 1);
+        $this->assertSame('free', $result['plan']);
+
+        $key = ApiKey::validate($result['token']);
+        $this->assertNotNull($key);
+        $this->assertSame('free', $key['plan']);
+    }
+
+    public function testPlanIsNormalized(): void
+    {
+        $result = ApiKey::create('Messy', 'read', 1, 0, '  Partner ');
+        $this->assertSame('partner', $result['plan']);
+
+        $empty = ApiKey::create('Empty', 'read', 1, 0, '   ');
+        $this->assertSame('free', $empty['plan']);
+    }
+
+    public function testSetPlan(): void
+    {
+        $result = ApiKey::create('Flip', 'read', 1);
+        $before = ApiKey::validate($result['token']);
+        $this->assertNotNull($before);
+        $this->assertSame('free', $before['plan']);
+
+        $this->assertTrue(ApiKey::setPlan($result['token'], 'partner'));
+        $after = ApiKey::validate($result['token']);
+        $this->assertNotNull($after);
+        $this->assertSame('partner', $after['plan']);
+
+        $this->assertFalse(ApiKey::setPlan('no-such-token', 'partner'));
+    }
+
+    public function testListForUserIncludesPlan(): void
+    {
+        ApiKey::create('A', 'read', 1, 0, 'partner');
+        ApiKey::create('B', 'read', 1);
+        $keys = ApiKey::listForUser(1);
+        $this->assertCount(2, $keys);
+        $plans = array_column($keys, 'plan');
+        $this->assertContains('partner', $plans);
+        $this->assertContains('free', $plans);
+    }
+
+    public function testCreateTableAddsPlanColumnToLegacyTable(): void
+    {
+        // Simulate a table created before the plan column existed.
+        Database::execute('DROP TABLE IF EXISTS api_keys');
+        Database::execute(
+            'CREATE TABLE api_keys ('
+            . 'id INTEGER PRIMARY KEY AUTOINCREMENT, '
+            . 'name VARCHAR(255) NOT NULL, '
+            . 'token_hash VARCHAR(64) UNIQUE NOT NULL, '
+            . 'token_bcrypt VARCHAR(255) DEFAULT NULL, '
+            . 'scopes VARCHAR(100) NOT NULL DEFAULT \'read\', '
+            . 'user_id INTEGER DEFAULT 0, '
+            . 'created_at INTEGER NOT NULL, '
+            . 'expires_at INTEGER DEFAULT 0, '
+            . 'last_used_at INTEGER)'
+        );
+
+        ApiKey::createTable();
+
+        $columns = Database::select('PRAGMA table_info(api_keys)');
+        $names = array_column($columns, 'name');
+        $this->assertContains('plan', $names);
+
+        // Keys created before the upgrade validate with the default plan.
+        $legacy = ApiKey::create('Legacy', 'read', 1);
+        $this->assertSame('free', $legacy['plan']);
+        $legacyKey = ApiKey::validate($legacy['token']);
+        $this->assertNotNull($legacyKey);
+        $this->assertSame('free', $legacyKey['plan']);
+
+        // And a plan can now be stored on the upgraded table.
+        $partner = ApiKey::create('Upgraded', 'read', 1, 0, 'partner');
+        $partnerKey = ApiKey::validate($partner['token']);
+        $this->assertNotNull($partnerKey);
+        $this->assertSame('partner', $partnerKey['plan']);
+    }
 }
