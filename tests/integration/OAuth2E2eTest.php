@@ -62,23 +62,22 @@ final class OAuth2E2eTest extends TestCase
         ]);
         file_put_contents(self::$tmpDir . '/.env', $env);
 
-        // Free port — probed with fsockopen, like
-        // ApiContractStrictTest::startServer(). The old code used
-        // socket_create()/socket_bind(), which need ext-sockets: not a
-        // framework requirement, and missing from the Windows CI PHP,
-        // so setUpBeforeClass errored on windows-latest (3 Dec 2026).
-        $port = 0;
-        for ($i = 0; $i < 20; $i++) {
-            $candidate = random_int(18100, 18299);
-            $probe = @fsockopen('127.0.0.1', $candidate, $errno, $errstr, 0.2);
-            if ($probe === false) {
-                $port = $candidate;
-                break;
-            }
-            fclose($probe);
+        // Free port, picked atomically by the OS (bind port 0 via
+        // stream_socket_server, core PHP — no ext-sockets needed). The
+        // previous fsockopen probe said 18270 was free, but php -S then
+        // failed to listen on it (windows-latest, 3 Dec 2026): a
+        // connect-probe cannot see excluded port ranges or TIME_WAIT
+        // leftovers from an earlier test's server, and the OS never
+        // hands those out for port 0.
+        $probe = @stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        if ($probe === false) {
+            self::fail('Could not allocate a free port for the OAuth2 server.');
         }
-        if ($port === 0) {
-            self::fail('Could not find a free port for the OAuth2 server.');
+        $local = (string) stream_socket_get_name($probe, false);
+        fclose($probe);
+        $port = (int) substr($local, (int) strrpos($local, ':') + 1);
+        if ($port <= 0) {
+            self::fail('Could not read the allocated port for the OAuth2 server.');
         }
         self::$port = $port;
 
