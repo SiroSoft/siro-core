@@ -149,7 +149,11 @@ final class AuthOAuth2Test extends TestCase
         $this->assertSame(200, $response->statusCode());
         $payload = $this->oauthTokenPayload($response);
         $this->assertSame('Bearer', $payload['token_type'] ?? null);
-        $this->assertSame(3600, $payload['expires_in'] ?? null);
+        // `expires_in` is wall-clock derived (exp − now): a second boundary
+        // crossed between minting and asserting legitimately yields 3599
+        // under load, so tolerate ±1 s instead of the exact value.
+        $this->assertGreaterThanOrEqual(3599, $payload['expires_in'] ?? null);
+        $this->assertLessThanOrEqual(3600, $payload['expires_in'] ?? null);
         $this->assertArrayNotHasKey('refresh_token', $payload);
 
         $claims = self::decodeJwtPayload((string) ($payload['access_token'] ?? ''));

@@ -62,10 +62,9 @@ final class ApiKeyMiddleware implements MiddlewareInterface
             'scopes' => $keyData['scopes'],
             'key_id' => $keyData['id'],
         ];
-        // Forward the key's plan when one is set (G6): ThrottleMiddleware
-        // maps plans to limiters via definePlan(). The api_keys table has no
-        // plan column yet, so this is a forward-compatible passthrough — see
-        // UPGRADE.md (v1.5.0) for the follow-up migration.
+        // Forward the key's stored plan (Auth\ApiKey `plan` column, default
+        // 'free'; migration 2026_12_03_130000_add_plan_to_api_keys):
+        // ThrottleMiddleware maps plans to limiters via definePlan().
         $plan = (string) ($keyData['plan'] ?? '');
         if ($plan !== '') {
             $userData['plan'] = $plan;

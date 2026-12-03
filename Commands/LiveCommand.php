@@ -275,10 +275,22 @@ final class LiveCommand implements \Siro\Core\Commands\CommandInterface
                 // The port may be held by another process while our child
                 // just died (port already in use) — the probe alone cannot
                 // tell them apart, and the child may need a moment to exit
-                // on a bind error. Wait briefly, then re-check liveness.
-                usleep(500000);
-                if ($pid !== '' && !$this->isProcessAlive($pid)) {
-                    return $this->failStart();
+                // on a bind error. Wait, then re-check liveness.
+                // When the port answered on the very first probe, our child
+                // cannot have bound it yet (PHP needs tens of ms to start),
+                // so the listener is almost certainly another process: give
+                // the child a longer grace to die from its bind error, since
+                // a loaded machine can need well over 500 ms to start PHP.
+                // (Gate flake, Dec 2026: the single 500 ms re-check passed
+                // twice under load and `live` then hung in its watch loop
+                // forever on a busy port.)
+                $graceSeconds = $i === 0 ? 2.0 : 0.5;
+                $deadline = microtime(true) + $graceSeconds;
+                while (microtime(true) < $deadline) {
+                    if ($pid !== '' && !$this->isProcessAlive($pid)) {
+                        return $this->failStart();
+                    }
+                    usleep(100000);
                 }
                 $this->write("  \033[32mServer started\033[0m");
                 return 0;
@@ -309,6 +321,21 @@ final class LiveCommand implements \Siro\Core\Commands\CommandInterface
     {
         if (!ctype_digit($pid)) {
             return false;
+        }
+        // A zombie has already exited and is only waiting to be reaped, so
+        // it must count as dead: otherwise a bind-failed child that died
+        // but is not yet reaped looks alive and `live` hangs in its watch
+        // loop on a busy port.
+        $stat = @file_get_contents('/proc/' . $pid . '/stat');
+        if (is_string($stat)) {
+            $close = strrpos($stat, ')');
+            $after = $close === false ? false : substr($stat, $close + 2);
+            if (is_string($after)) {
+                if (str_starts_with($after, 'Z')) {
+                    return false;
+                }
+                return true;
+            }
         }
         if (function_exists('posix_kill')) {
             return posix_kill((int) $pid, 0);

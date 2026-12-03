@@ -55,6 +55,45 @@ Plain column names, `*`, `table.*`, and numeric literals still work unchanged.
 
 ---
 
+## Unreleased (v1.6.x patch)
+
+Behaviour fixes and small additive features only — no stable public API
+signature changes, no breaking changes.
+
+### API-key rate-limit plans now persist (P0-6 / O4)
+
+The `api_keys` table gains a `plan` column (`VARCHAR(50) NOT NULL DEFAULT
+'free'`). Plan tiering finally works end to end from the database:
+
+- New keys take a plan: `ApiKey::create('Partner', 'read,write', 1, 0, 'partner')`
+  or `php siro make:apikey "Partner" "read,write" 365 partner`.
+- `ApiKey::setPlan($token, $plan)` changes the plan of an existing key.
+- `ApiKey::validate()` and `ApiKey::listForUser()` now return the stored
+  `plan`; `ApiKeyMiddleware` forwards it to `ThrottleMiddleware`, so
+  `ThrottleMiddleware::definePlan('partner', 'partner')` fires from the
+  stored plan — previously it only fired when the key data already carried
+  a `plan` (in-memory only).
+
+Migration required for existing installs — pick one:
+
+- `php siro migrate` (migration `2026_12_03_130000_add_plan_to_api_keys`
+  adds the column to an existing table; existing keys get `'free'`), or
+- re-run `php siro make:apikey-table`: `Auth\ApiKey::createTable()` now
+  adds a missing `plan` column to a pre-existing table in place.
+
+Fresh installs get the column from `createTable()` directly. Plan names are
+normalized (lowercase, trimmed, at most 50 characters); empty falls back
+to `'free'`.
+
+### HTTP bench suite (P0-8)
+
+`php scripts/bench-http.php` (or `composer bench:http`) runs a reproducible
+HTTP benchmark — hello / CRUD / auth workloads against a real `php -S`
+server — and writes a raw JSON log under `docs/bench-logs/`. See
+`docs/BENCHMARK.md` for the method and the latest numbers.
+
+---
+
 ## v1.6.1 → v1.6.2 (2026-12-01)
 
 Behaviour fixes only — no stable public API signature changes. The items
@@ -312,10 +351,12 @@ API keys map to limiters with `ThrottleMiddleware::definePlan('partner', 'partne
 `rate:status` now lists defined tiers and shows each entry's tier. The old
 call `->middleware(['throttle:60,1'])` (flat limit) keeps working unchanged.
 
-Migration required: none. **Follow-up (not in this release):** the `api_keys`
-table has no `plan` column yet, so plan-based tiering only fires when the key
-data carries a `plan` (e.g. after a future migration adds the column);
-`ApiKeyMiddleware` already forwards it when present.
+Migration required: run `php siro migrate` (migration
+`2026_12_03_130000_add_plan_to_api_keys` adds a `plan` column, default
+`'free'`, to an existing `api_keys` table — see "Unreleased (v1.6.x patch)"
+above) or re-run `php siro make:apikey-table`. `ApiKeyMiddleware` forwards
+the stored plan to `ThrottleMiddleware`, so `definePlan()` now fires from
+the database.
 ### G5 — signed webhooks (new, opt-in)
 
 Configure endpoints in `config/webhooks.php` (copy the shape from the
