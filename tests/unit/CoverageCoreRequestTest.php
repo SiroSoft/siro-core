@@ -17,13 +17,13 @@ use Siro\Core\ValidationException;
  */
 final class CoverageCoreRequestTest extends TestCase
 {
-    /** @var array<string, mixed> */
+    /** @var array<mixed> */
     private array $savedServer = [];
-    /** @var array<string, mixed> */
+    /** @var array<mixed> */
     private array $savedGet = [];
-    /** @var array<string, mixed> */
+    /** @var array<mixed> */
     private array $savedPost = [];
-    /** @var array<string, mixed> */
+    /** @var array<mixed> */
     private array $savedFiles = [];
     /** @var array<string, string|null> */
     private array $savedEnv = [];
@@ -36,7 +36,8 @@ final class CoverageCoreRequestTest extends TestCase
         $this->savedPost = $_POST;
         $this->savedFiles = $_FILES;
         foreach (['MAX_BODY_SIZE_MB', 'APP_TRUSTED_PROXIES'] as $key) {
-            $this->savedEnv[$key] = $_ENV[$key] ?? null;
+            $value = $_ENV[$key] ?? null;
+            $this->savedEnv[$key] = is_scalar($value) ? (string) $value : null;
         }
         Request::resetCache();
     }
@@ -67,6 +68,12 @@ final class CoverageCoreRequestTest extends TestCase
         $prop->setValue(null, $value);
     }
 
+    /**
+     * @param array<string, mixed> $get
+     * @param array<string, mixed> $post
+     * @param array<string, mixed> $files
+     * @param array<string, string> $server
+     */
     private static function setGlobals(
         string $method = 'GET',
         string $uri = '/',
@@ -228,12 +235,32 @@ final class CoverageCoreRequestTest extends TestCase
 
     // ── validateFile ────────────────────────────────────────────────
 
+    /** @param array<string, string|int> $file */
     private function multipartWithFile(string $key, array $file): Request
     {
         self::setGlobals('POST', '/upload', [], [], [$key => $file], [
             'CONTENT_TYPE' => 'multipart/form-data; boundary=----x',
         ]);
         return Request::fromGlobals();
+    }
+
+    public function testValidateMergesUploadedFiles(): void
+    {
+        $req = $this->multipartWithFile('doc', [
+            'name' => 'a.txt', 'type' => 'text/plain', 'tmp_name' => '/tmp/z', 'error' => 0, 'size' => 5,
+        ]);
+        $req->setParams([]);
+        // validate() merges the uploaded file into the data it
+        // validates, so it comes back under its key.
+        $data = $req->validate(['doc' => 'required']);
+        $this->assertInstanceOf(UploadedFile::class, $data['doc']);
+    }
+
+    public function testNormalizePathEmptyViaReflection(): void
+    {
+        $m = new \ReflectionMethod(Request::class, 'normalizePath');
+        $m->setAccessible(true);
+        $this->assertSame('/', $m->invoke(null, ''));
     }
 
     public function testValidateFileRequiredMissing(): void

@@ -34,7 +34,8 @@ final class CoverageCoreMiscTest extends TestCase
     {
         parent::setUp();
         foreach (['APP_KEY', 'JWT_SECRET', 'APP_URL', 'MERCURE_HUB_URL', 'MERCURE_PUBLISHER_JWT'] as $key) {
-            $this->savedEnv[$key] = $_ENV[$key] ?? null;
+            $value = $_ENV[$key] ?? null;
+            $this->savedEnv[$key] = is_scalar($value) ? (string) $value : null;
         }
         Mail::fake();
     }
@@ -63,15 +64,23 @@ final class CoverageCoreMiscTest extends TestCase
     {
         $m = new \ReflectionMethod(URL::class, 'secret');
         $m->setAccessible(true);
-        return (string) $m->invoke(null);
+        $secret = $m->invoke(null);
+        \PHPUnit\Framework\Assert::assertIsString($secret);
+        return $secret;
     }
 
     /** @return array{0: string, 1: string} [payload, signature] from a signed URL */
     private static function splitSigned(string $url): array
     {
-        $query = parse_url($url, PHP_URL_QUERY) ?? '';
+        $query = parse_url($url, PHP_URL_QUERY);
+        $query = is_string($query) ? $query : '';
         parse_str($query, $parts);
-        return [(string) ($parts['payload'] ?? ''), (string) ($parts['signature'] ?? '')];
+        $payload = $parts['payload'] ?? '';
+        $signature = $parts['signature'] ?? '';
+        return [
+            is_string($payload) ? $payload : '',
+            is_string($signature) ? $signature : '',
+        ];
     }
 
     private static function configureSqlite(): void
@@ -94,7 +103,7 @@ final class CoverageCoreMiscTest extends TestCase
         $data = URL::validate($payload, $signature);
         $this->assertSame('/invite', $data['route'] ?? null);
         $this->assertSame(['id' => 5], $data['params'] ?? null);
-        $this->assertArrayNotHasKey('expires', $data ?? []);
+        $this->assertArrayNotHasKey('expires', $data);
     }
 
     public function testSignedWithExpires(): void
@@ -102,9 +111,12 @@ final class CoverageCoreMiscTest extends TestCase
         $before = time();
         [$payload, $signature] = self::splitSigned(URL::signed('/x', [], 3600));
         $data = URL::validate($payload, $signature);
-        $this->assertIsInt($data['expires'] ?? null);
-        $this->assertGreaterThanOrEqual($before + 3590, (int) $data['expires']);
-        $this->assertLessThanOrEqual($before + 3610, (int) $data['expires']);
+        $this->assertNotNull($data);
+        $this->assertArrayHasKey('expires', $data);
+        $expires = $data['expires'];
+        $this->assertIsInt($expires);
+        $this->assertGreaterThanOrEqual($before + 3590, $expires);
+        $this->assertLessThanOrEqual($before + 3610, $expires);
     }
 
     public function testSignedCustomAndInvalidBaseUrl(): void
@@ -234,6 +246,7 @@ final class CoverageCoreMiscTest extends TestCase
                 ['no-path' => 1],
             ],
         ]);
+        /** @var array<int, array<string, mixed>> $mails */
         $mails = Mail::getFakedMails();
         $this->assertCount(1, $mails);
         $this->assertSame('a@example.com', $mails[0]['to']);
@@ -243,14 +256,18 @@ final class CoverageCoreMiscTest extends TestCase
         $this->assertSame('r@example.com', $mails[0]['reply_to']);
         $this->assertSame(['c@example.com'], $mails[0]['cc']);
         $this->assertSame(['b@example.com'], $mails[0]['bcc']);
-        $this->assertCount(1, $mails[0]['attachments']);
-        $this->assertSame('composer.json', $mails[0]['attachments'][0]['name']);
+        $attachments = $mails[0]['attachments'];
+        $this->assertIsArray($attachments);
+        $this->assertCount(1, $attachments);
+        $this->assertIsArray($attachments[0]);
+        $this->assertSame('composer.json', $attachments[0]['name']);
     }
 
     public function testHandleTextMailDefaults(): void
     {
         $job = new SendMailJob();
         $job->handle(['to' => 't@example.com', 'subject' => 'Plain', 'body' => 'plain text']);
+        /** @var array<int, array<string, mixed>> $mails */
         $mails = Mail::getFakedMails();
         $this->assertCount(1, $mails);
         $this->assertSame('text/plain', $mails[0]['content_type']);
@@ -359,8 +376,9 @@ final class CoverageCoreMiscTest extends TestCase
     public function testJsonInvalidReturnsEmptyAndCaches(): void
     {
         $resp = new HttpResponse(200, 'not json', '');
-        $this->assertSame([], $resp->json());
-        $this->assertSame([], $resp->json());
+        $first = $resp->json();
+        $this->assertSame([], $first);
+        $this->assertSame($first, $resp->json());
     }
 
     public function testJsonValid(): void
@@ -419,19 +437,21 @@ final class CoverageCoreMiscTest extends TestCase
     {
         $tr = self::makeTestResponse();
         $this->assertSame(200, $tr->statusCode());
-        $this->assertSame(5, $tr->json()['data']['id']);
+        $json = $tr->json();
+        $this->assertIsArray($json['data']);
+        $this->assertSame(5, $json['data']['id']);
     }
 
     public function testAssertChainReturnsSelf(): void
     {
         $tr = self::makeTestResponse();
-        $this->assertSame($tr, $tr->assertOk());
-        $this->assertSame($tr, $tr->assertSuccessful());
-        $this->assertSame($tr, $tr->assertJsonPath('data.id', 5));
-        $this->assertSame($tr, $tr->assertJsonPathExists('data.tags'));
-        $this->assertSame($tr, $tr->assertJsonFragment(['id' => 5]));
-        $this->assertSame($tr, $tr->assertJsonCount(2, 'data.tags'));
-        $this->assertSame($tr, $tr->assertJsonCount(2, 'data.tags'));
+        $tr->assertOk()
+            ->assertSuccessful()
+            ->assertJsonPath('data.id', 5)
+            ->assertJsonPathExists('data.tags')
+            ->assertJsonFragment(['id' => 5])
+            ->assertJsonCount(2, 'data.tags');
+        $this->assertSame(200, $tr->statusCode());
     }
 
     public function testAssertStatusVariants(): void

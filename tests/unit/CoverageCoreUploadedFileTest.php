@@ -161,7 +161,11 @@ final class CoverageCoreUploadedFileTest extends TestCase
 
     public function testParseIniSizeUnits(): void
     {
-        $parse = static fn (string $v): int => (int) self::invokeStatic('parseIniSize', $v);
+        $parse = static function (string $v): int {
+            $result = self::invokeStatic('parseIniSize', $v);
+            \PHPUnit\Framework\Assert::assertIsInt($result);
+            return $result;
+        };
         $this->assertSame(2 * 1024 * 1024 * 1024, $parse('2G'));
         $this->assertSame(8 * 1024 * 1024, $parse('8M'));
         $this->assertSame(512 * 1024, $parse('512K'));
@@ -181,38 +185,50 @@ final class CoverageCoreUploadedFileTest extends TestCase
     public function testGenerateFilenameKeepsKnownExtension(): void
     {
         $file = $this->makeFile(['name' => 'photo.jpg', 'type' => 'image/jpeg']);
-        $name = (string) self::invokePrivate($file, 'generateFilename');
+        $name = self::invokePrivate($file, 'generateFilename');
+        $this->assertIsString($name);
         $this->assertMatchesRegularExpression('/^[0-9a-f]{32}\.jpg$/', $name);
     }
 
     public function testGenerateFilenameFallsBackToMimeExtension(): void
     {
         $file = $this->makeFile(['name' => 'file.xyz', 'type' => 'image/png']);
-        $name = (string) self::invokePrivate($file, 'generateFilename');
+        $name = self::invokePrivate($file, 'generateFilename');
+        $this->assertIsString($name);
         $this->assertMatchesRegularExpression('/^[0-9a-f]{32}\.png$/', $name);
     }
 
     public function testGenerateFilenameFallsBackToBin(): void
     {
         $file = $this->makeFile(['name' => 'file.xyz', 'type' => 'application/octet-stream']);
-        $name = (string) self::invokePrivate($file, 'generateFilename');
+        $name = self::invokePrivate($file, 'generateFilename');
+        $this->assertIsString($name);
         $this->assertMatchesRegularExpression('/^[0-9a-f]{32}\.bin$/', $name);
     }
 
     public function testGenerateFilenameWithoutExtension(): void
     {
         $file = $this->makeFile(['name' => 'noext', 'type' => '']);
-        $name = (string) self::invokePrivate($file, 'generateFilename');
+        $name = self::invokePrivate($file, 'generateFilename');
+        $this->assertIsString($name);
         $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $name);
     }
 
-    public function testMimeMatchesExtension(): void
+    /** @param array<string, string|int> $file */
+    private static function mimeMatches(array $file): bool
     {
-        $match = static fn (array $file): bool => (bool) self::invokePrivate(
+        $result = self::invokePrivate(
             new UploadedFile($file),
             'mimeMatchesExtension',
             ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
         );
+        \PHPUnit\Framework\Assert::assertIsBool($result);
+        return $result;
+    }
+
+    public function testMimeMatchesExtension(): void
+    {
+        $match = self::mimeMatches(...);
         $this->assertTrue($match(['name' => 'a.png', 'type' => 'image/png']));
         $this->assertTrue($match(['name' => 'a.jpg', 'type' => 'image/jpeg']));
         $this->assertTrue($match(['name' => 'a.jpeg', 'type' => 'image/jpg']));

@@ -176,7 +176,9 @@ final class CoverageCoreRuntimeTest extends TestCase
         $result = $mgr->install('8.2');
         $this->assertTrue($result['success']);
         $this->assertStringContainsString('already installed', $result['message']);
-        $this->assertSame($this->runtimeDir . DIRECTORY_SEPARATOR . $full, $result['dir']);
+        $dir = $result['dir'] ?? null;
+        $this->assertIsString($dir);
+        $this->assertSame($this->runtimeDir . DIRECTORY_SEPARATOR . $full, $dir);
     }
 
     public function testInstallUnsupportedOnLinux(): void
@@ -390,7 +392,9 @@ final class CoverageCoreRuntimeTest extends TestCase
         $result = $mgr->installMySQL();
         $this->assertTrue($result['success']);
         $this->assertTrue($result['existing'] ?? false);
-        $this->assertSame('3306', $result['port']);
+        $port = $result['port'] ?? null;
+        $this->assertIsString($port);
+        $this->assertSame('3306', $port);
         $this->assertStringContainsString('Existing MySQL/MariaDB detected', $result['message']);
     }
 
@@ -400,7 +404,9 @@ final class CoverageCoreRuntimeTest extends TestCase
         $result = $mgr->installMariaDB();
         $this->assertTrue($result['success']);
         $this->assertTrue($result['existing'] ?? false);
-        $this->assertSame('3306', $result['port']);
+        $port = $result['port'] ?? null;
+        $this->assertIsString($port);
+        $this->assertSame('3306', $port);
     }
 
     public function testStartMySQLNotInstalled(): void
@@ -420,6 +426,7 @@ final class CoverageCoreRuntimeTest extends TestCase
     }
 
     /** Open a listening socket and return its port; caller must close it. */
+    /** @return array{0: \Socket, 1: int} */
     private function openListeningSocket(): array
     {
         $sock = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
@@ -427,7 +434,8 @@ final class CoverageCoreRuntimeTest extends TestCase
         socket_bind($sock, '127.0.0.1', 0);
         socket_listen($sock);
         socket_getsockname($sock, $addr, $port);
-        return [$sock, (int) $port];
+        $this->assertIsInt($port);
+        return [$sock, $port];
     }
 
     public function testStartMySQLAlreadyRunning(): void
@@ -483,6 +491,7 @@ final class CoverageCoreRuntimeTest extends TestCase
         );
         $this->assertIsArray($result);
         $this->assertFalse($result['success']);
+        $this->assertIsString($result['message']);
         $this->assertStringContainsString('mysqld not found', $result['message']);
     }
 
@@ -499,12 +508,15 @@ final class CoverageCoreRuntimeTest extends TestCase
         chmod($fake, 0755);
         // Use a port that is free right now: bind+close immediately.
         $probe = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+        $this->assertNotFalse($probe);
         socket_bind($probe, '127.0.0.1', 0);
         socket_getsockname($probe, $addr, $freePort);
+        $this->assertIsInt($freePort);
         socket_close($probe);
         $result = $this->invokePrivate($mgr, 'startMySQLProcess', $target, $data, (int) $freePort);
         $this->assertIsArray($result);
         $this->assertFalse($result['success']);
+        $this->assertIsString($result['message']);
         $this->assertStringContainsString("failed to start on port {$freePort}", $result['message']);
     }
 
@@ -586,7 +598,8 @@ final class CoverageCoreRuntimeTest extends TestCase
     public function testSaveAndReadDbActive(): void
     {
         $mgr = new RuntimeManager();
-        $this->assertNull($this->invokePrivate($mgr, 'readDbActive'));
+        $initial = $this->invokePrivate($mgr, 'readDbActive');
+        $this->assertNull($initial);
         $this->invokePrivate($mgr, 'saveDbActive', 3307, '/tmp/covb-data', 'mysql');
         $active = $this->invokePrivate($mgr, 'readDbActive');
         $this->assertIsArray($active);
@@ -601,7 +614,8 @@ final class CoverageCoreRuntimeTest extends TestCase
         $mgr = new RuntimeManager();
         $file = $this->runtimeDir . DIRECTORY_SEPARATOR . 'db_active.json';
         file_put_contents($file, '{not json');
-        $this->assertNull($this->invokePrivate($mgr, 'readDbActive'));
+        $initial = $this->invokePrivate($mgr, 'readDbActive');
+        $this->assertNull($initial);
         file_put_contents($file, '{"port":"abc","datadir":5,"pid":"x"}');
         $active = $this->invokePrivate($mgr, 'readDbActive');
         $this->assertIsArray($active);
@@ -728,7 +742,7 @@ final class CoverageCoreRuntimeTest extends TestCase
         $this->assertDirectoryDoesNotExist($dir);
         // Non-existent dir is a no-op, not an error.
         self::invokeStatic(RuntimeManager::class, 'rmdirRecursive', $dir);
-        $this->assertTrue(true);
+        $this->assertDirectoryDoesNotExist($dir);
     }
 
     // ── download / downloadOnce / resolveRedirectTarget ─────────────
@@ -798,12 +812,16 @@ final class CoverageCoreRuntimeTest extends TestCase
 
     public function testResolveRedirectTargetVariants(): void
     {
-        $fn = static fn (string $base, string $loc): string => (string) self::invokeStatic(
-            RuntimeManager::class,
-            'resolveRedirectTarget',
-            $base,
-            $loc
-        );
+        $fn = static function (string $base, string $loc): string {
+            $target = self::invokeStatic(
+                RuntimeManager::class,
+                'resolveRedirectTarget',
+                $base,
+                $loc
+            );
+            \PHPUnit\Framework\Assert::assertIsString($target);
+            return $target;
+        };
 
         $this->assertSame(
             'https://other.com/b',
@@ -847,7 +865,7 @@ final class CoverageCoreRuntimeTest extends TestCase
         $target2 = $this->runtimeDir . DIRECTORY_SEPARATOR . 'mariadb-none';
         mkdir($target2, 0777, true);
         $this->invokePrivate($mgr, 'createDatabase', $target2, 59998);
-        $this->assertTrue(true);
+        $this->assertDirectoryExists($target2);
     }
 
     public function testCreateMySQLDatabaseUsesBinAndFallback(): void
@@ -868,7 +886,7 @@ final class CoverageCoreRuntimeTest extends TestCase
         $bin2 = $target . DIRECTORY_SEPARATOR . 'bin2';
         mkdir($bin2, 0777, true);
         $this->invokePrivate($mgr, 'createMySQLDatabase', $target, $bin2, 59998);
-        $this->assertTrue(true);
+        $this->assertFileExists($marker);
     }
 
     // ── startProcess (MariaDB) timeout path ─────────────────────────
@@ -885,14 +903,17 @@ final class CoverageCoreRuntimeTest extends TestCase
         file_put_contents($fake, "#!/bin/sh\nexit 0\n");
         chmod($fake, 0755);
         $probe = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+        $this->assertNotFalse($probe);
         socket_bind($probe, '127.0.0.1', 0);
         socket_getsockname($probe, $addr, $freePort);
+        $this->assertIsInt($freePort);
         socket_close($probe);
         $start = microtime(true);
         $result = $this->invokePrivate($mgr, 'startProcess', $target, $data, (int) $freePort);
         $elapsed = microtime(true) - $start;
         $this->assertIsArray($result);
         $this->assertFalse($result['success']);
+        $this->assertIsString($result['message']);
         $this->assertStringContainsString('Failed to start MariaDB', $result['message']);
         $this->assertGreaterThanOrEqual(14.0, $elapsed);
         $this->assertFileExists($target . DIRECTORY_SEPARATOR . 'my.ini');

@@ -102,6 +102,7 @@ final class CoverageCoreContainerTest extends TestCase
             $fired[] = [$c, $inst];
         });
         $this->c->singleton(CovLaneBDep::class, static fn () => new CovLaneBDep());
+        /** @var CovLaneBDep $made */
         $made = $this->c->make(CovLaneBDep::class);
         $this->assertInstanceOf(CovLaneBDep::class, $made);
         $this->assertCount(1, $fired);
@@ -172,6 +173,7 @@ final class CoverageCoreContainerTest extends TestCase
 
     public function testResolveClassDependency(): void
     {
+        /** @var CovLaneBNeedsDep $made */
         $made = $this->c->make(CovLaneBNeedsDep::class);
         $this->assertInstanceOf(CovLaneBNeedsDep::class, $made);
         $this->assertInstanceOf(CovLaneBDep::class, $made->dep);
@@ -179,26 +181,31 @@ final class CoverageCoreContainerTest extends TestCase
 
     public function testResolveInjectsItself(): void
     {
+        /** @var CovLaneBNeedsContainer $made */
         $made = $this->c->make(CovLaneBNeedsContainer::class);
         $this->assertSame($this->c, $made->container);
     }
 
     public function testResolveUntypedParamWithoutDefaultIsNull(): void
     {
+        /** @var CovLaneBNeedsUntyped $made */
         $made = $this->c->make(CovLaneBNeedsUntyped::class);
         $this->assertNull($made->x);
     }
 
     public function testResolveUntypedParamWithDefault(): void
     {
+        /** @var CovLaneBNeedsUntypedDefault $made */
         $made = $this->c->make(CovLaneBNeedsUntypedDefault::class);
         $this->assertSame('dflt', $made->x);
     }
 
     public function testResolveBuiltinParamWithAndWithoutDefault(): void
     {
+        /** @var CovLaneBNeedsBuiltinDefault $withDefault */
         $withDefault = $this->c->make(CovLaneBNeedsBuiltinDefault::class);
         $this->assertSame('bob', $withDefault->name);
+        /** @var CovLaneBNeedsBuiltin $withoutDefault */
         $withoutDefault = $this->c->make(CovLaneBNeedsBuiltin::class);
         $this->assertNull($withoutDefault->name);
     }
@@ -213,12 +220,14 @@ final class CoverageCoreContainerTest extends TestCase
 
     public function testResolveMakeFailureUsesDefault(): void
     {
+        /** @var CovLaneBNeedsNullableCountableDefault $made */
         $made = $this->c->make(CovLaneBNeedsNullableCountableDefault::class);
         $this->assertNull($made->c);
     }
 
     public function testResolveMakeFailureUsesNullWhenNullable(): void
     {
+        /** @var CovLaneBNeedsNullableCountable $made */
         $made = $this->c->make(CovLaneBNeedsNullableCountable::class);
         $this->assertNull($made->c);
     }
@@ -232,8 +241,10 @@ final class CoverageCoreContainerTest extends TestCase
 
     public function testResolveUnionTypeUsesDefaultAndNull(): void
     {
+        /** @var CovLaneBNeedsUnionDefault $withDefault */
         $withDefault = $this->c->make(CovLaneBNeedsUnionDefault::class);
         $this->assertSame('u', $withDefault->v);
+        /** @var CovLaneBNeedsUnion $withoutDefault */
         $withoutDefault = $this->c->make(CovLaneBNeedsUnion::class);
         $this->assertNull($withoutDefault->v);
     }
@@ -278,6 +289,7 @@ final class CoverageCoreContainerTest extends TestCase
     public function testInjectMixedReturnsValueAsIs(): void
     {
         $this->c->bindValue('k', ['a' => 1]);
+        /** @var CovLaneBInjectMixed $made */
         $made = $this->c->make(CovLaneBInjectMixed::class);
         $this->assertSame(['a' => 1], $made->v);
     }
@@ -285,40 +297,58 @@ final class CoverageCoreContainerTest extends TestCase
     public function testInjectScalarTypes(): void
     {
         $this->c->bindValue('k', 'hello');
-        $this->assertSame('hello', $this->c->make(CovLaneBInjectString::class)->v);
+        /** @var CovLaneBInjectString $made */
+        $made = $this->c->make(CovLaneBInjectString::class);
+        $this->assertSame('hello', $made->v);
 
         $this->c->bindValue('k', 7);
-        $this->assertSame(7, $this->c->make(CovLaneBInjectInt::class)->v);
+        /** @var CovLaneBInjectInt $made */
+        $made = $this->c->make(CovLaneBInjectInt::class);
+        $this->assertSame(7, $made->v);
 
         $this->c->bindValue('k', 3);
-        $this->assertSame(3.0, $this->c->make(CovLaneBInjectFloat::class)->v);
+        /** @var CovLaneBInjectFloat $made */
+        $made = $this->c->make(CovLaneBInjectFloat::class);
+        $this->assertSame(3.0, $made->v);
 
         $this->c->bindValue('k', true);
-        $this->assertTrue($this->c->make(CovLaneBInjectBool::class)->v);
+        /** @var CovLaneBInjectBool $made */
+        $made = $this->c->make(CovLaneBInjectBool::class);
+        $this->assertTrue($made->v);
 
         $this->c->bindValue('k', [1, 2]);
-        $this->assertSame([1, 2], $this->c->make(CovLaneBInjectArray::class)->v);
+        /** @var CovLaneBInjectArray $made */
+        $made = $this->c->make(CovLaneBInjectArray::class);
+        $this->assertSame([1, 2], $made->v);
     }
 
     public function testInjectObjectType(): void
     {
         $obj = new \stdClass();
         $this->c->bindValue('k', $obj);
-        $this->assertSame($obj, $this->c->make(CovLaneBInjectObject::class)->v);
+        /** @var CovLaneBInjectObject $made */
+        $made = $this->c->make(CovLaneBInjectObject::class);
+        $this->assertSame($obj, $made->v);
     }
 
     public function testInjectObjectInstanceofType(): void
     {
         $dep = new CovLaneBDep();
         $this->c->bindValue('k', $dep);
-        $this->assertSame($dep, $this->c->make(CovLaneBInjectDep::class)->v);
+        /** @var CovLaneBInjectDep $made */
+        $made = $this->c->make(CovLaneBInjectDep::class);
+        $this->assertSame($dep, $made->v);
     }
 
     public function testInjectNullValuePaths(): void
     {
         $this->c->bindValue('k', null);
-        $this->assertNull($this->c->make(CovLaneBInjectNullableString::class)->v);
-        $this->assertSame('dflt', $this->c->make(CovLaneBInjectDefaultString::class)->v);
+        /** @var CovLaneBInjectNullableString $made */
+        $made = $this->c->make(CovLaneBInjectNullableString::class);
+        $this->assertNull($made->v);
+        /** @var CovLaneBInjectDefaultString $made */
+        $made = $this->c->make(CovLaneBInjectDefaultString::class);
+        $this->assertSame('dflt', $made->v);
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('null given for non-nullable parameter');
@@ -328,8 +358,12 @@ final class CoverageCoreContainerTest extends TestCase
     public function testInjectIncompatibleValuePaths(): void
     {
         $this->c->bindValue('k', 'abc');
-        $this->assertSame(5, $this->c->make(CovLaneBInjectNullableIntDefault::class)->v);
-        $this->assertNull($this->c->make(CovLaneBInjectNullableInt::class)->v);
+        /** @var CovLaneBInjectNullableIntDefault $made */
+        $made = $this->c->make(CovLaneBInjectNullableIntDefault::class);
+        $this->assertSame(5, $made->v);
+        /** @var CovLaneBInjectNullableInt $made */
+        $made = $this->c->make(CovLaneBInjectNullableInt::class);
+        $this->assertNull($made->v);
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('expected int, got string');
@@ -342,12 +376,15 @@ final class CoverageCoreContainerTest extends TestCase
     {
         $dep = new CovLaneBDep();
         $this->c->when(CovLaneBInjectDep::class, ['k' => static fn () => $dep]);
-        $this->assertSame($dep, $this->c->make(CovLaneBInjectDep::class)->v);
+        /** @var CovLaneBInjectDep $made */
+        $made = $this->c->make(CovLaneBInjectDep::class);
+        $this->assertSame($dep, $made->v);
     }
 
     public function testInjectViaStringBinding(): void
     {
         $this->c->bind('k', CovLaneBDep::class);
+        /** @var CovLaneBInjectDep $made */
         $made = $this->c->make(CovLaneBInjectDep::class);
         $this->assertInstanceOf(CovLaneBDep::class, $made->v);
     }
@@ -359,15 +396,21 @@ final class CoverageCoreContainerTest extends TestCase
         // Dotted keys map to UPPER_SNAKE env names: covb.int -> COVB_INT.
         $_ENV['COVB_INT'] = '42';
         putenv('COVB_INT=42');
-        $this->assertSame(42, $this->c->make(CovLaneBInjectDottedInt::class)->v);
+        /** @var CovLaneBInjectDottedInt $made */
+        $made = $this->c->make(CovLaneBInjectDottedInt::class);
+        $this->assertSame(42, $made->v);
 
         $_ENV['COVB_FLOAT'] = '1.5';
         putenv('COVB_FLOAT=1.5');
-        $this->assertSame(1.5, $this->c->make(CovLaneBInjectDottedFloat::class)->v);
+        /** @var CovLaneBInjectDottedFloat $made */
+        $made = $this->c->make(CovLaneBInjectDottedFloat::class);
+        $this->assertSame(1.5, $made->v);
 
         $_ENV['COVB_BOOL'] = 'yes';
         putenv('COVB_BOOL=yes');
-        $this->assertTrue($this->c->make(CovLaneBInjectDottedBool::class)->v);
+        /** @var CovLaneBInjectDottedBool $made */
+        $made = $this->c->make(CovLaneBInjectDottedBool::class);
+        $this->assertTrue($made->v);
     }
 
     public function testInjectEnvBoolUncoercibleThrows(): void
@@ -383,17 +426,21 @@ final class CoverageCoreContainerTest extends TestCase
     {
         $_ENV['covb.raw'] = 'rawval';
         putenv('covb.raw=rawval');
-        $this->assertSame('rawval', $this->c->make(CovLaneBInjectRawKey::class)->v);
+        /** @var CovLaneBInjectRawKey $made */
+        $made = $this->c->make(CovLaneBInjectRawKey::class);
+        $this->assertSame('rawval', $made->v);
     }
 
     public function testInjectMissingKeyFallsBackToDefault(): void
     {
+        /** @var CovLaneBInjectMissingWithDefault $made */
         $made = $this->c->make(CovLaneBInjectMissingWithDefault::class);
         $this->assertSame('fallback', $made->v);
     }
 
     public function testInjectMissingKeyWithoutDefaultIsNull(): void
     {
+        /** @var CovLaneBInjectMissingBuiltin $made */
         $made = $this->c->make(CovLaneBInjectMissingBuiltin::class);
         $this->assertNull($made->v);
     }

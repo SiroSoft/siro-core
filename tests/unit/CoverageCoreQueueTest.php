@@ -96,6 +96,7 @@ final class CoverageCoreQueueTest extends TestCase
         putenv('QUEUE_DRIVER=' . $driver);
     }
 
+    /** @param array<string, mixed> $overrides */
     private function insertJobRow(array $overrides = []): int
     {
         $row = array_merge([
@@ -114,6 +115,7 @@ final class CoverageCoreQueueTest extends TestCase
         return (int) $id;
     }
 
+    /** @param array<string, mixed> $overrides */
     private function insertFailedRow(array $overrides = []): int
     {
         $row = array_merge([
@@ -124,6 +126,16 @@ final class CoverageCoreQueueTest extends TestCase
         ], $overrides);
         Database::table('failed_jobs')->insert($row);
         return (int) Database::connection()->lastInsertId();
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private static function str(array $row, string $key): string
+    {
+        $value = $row[$key] ?? '';
+        \PHPUnit\Framework\Assert::assertIsString($value);
+        return $value;
     }
 
     private static function invokeStatic(string $method, mixed ...$args): mixed
@@ -235,15 +247,17 @@ final class CoverageCoreQueueTest extends TestCase
 
     public function testValidateAndRetryableJobName(): void
     {
+        $caught = 0;
         foreach (['', '   ', '9bad', 'Bad Name'] as $bad) {
             try {
                 self::invokeStatic('validateJobName', $bad);
                 $this->fail("Expected InvalidArgumentException for '{$bad}'.");
             } catch (\InvalidArgumentException) {
-                $this->assertTrue(true);
+                $caught++;
             }
             $this->assertFalse(self::invokeStatic('isRetryableJobName', $bad));
         }
+        $this->assertSame(4, $caught);
         self::invokeStatic('validateJobName', 'Foo\\Bar_Baz1');
         $this->assertTrue(self::invokeStatic('isRetryableJobName', 'Foo\\Bar_Baz1'));
     }
@@ -316,7 +330,7 @@ final class CoverageCoreQueueTest extends TestCase
         $this->assertSame(0, Queue::pendingCount());
         $this->assertSame(1, Queue::failedCount());
         $failed = Queue::getFailedJobs();
-        $this->assertStringContainsString('Malformed queue payload', (string) $failed[0]['error']);
+        $this->assertStringContainsString('Malformed queue payload', self::str($failed[0], 'error'));
         $this->assertSame('[1,2,3]', $failed[0]['data']);
     }
 
@@ -330,9 +344,11 @@ final class CoverageCoreQueueTest extends TestCase
         $this->assertSame(0, Queue::pendingCount());
         $row = Database::first('SELECT * FROM jobs');
         $this->assertIsArray($row);
-        $this->assertSame(1, (int) $row['attempts']);
+        $this->assertIsInt($row['attempts']);
+        $this->assertSame(1, $row['attempts']);
         $this->assertNull($row['locked_until']);
-        $this->assertGreaterThan(time(), (int) $row['available_at']);
+        $this->assertIsInt($row['available_at']);
+        $this->assertGreaterThan(time(), $row['available_at']);
     }
 
     public function testWorkUnregisteredJobDeadLettersAtMaxAttempts(): void
@@ -342,7 +358,7 @@ final class CoverageCoreQueueTest extends TestCase
         $this->assertSame(0, Queue::pendingCount());
         $this->assertSame(1, Queue::failedCount());
         $failed = Queue::getFailedJobs();
-        $this->assertStringContainsString('not registered', (string) $failed[0]['error']);
+        $this->assertStringContainsString('not registered', self::str($failed[0], 'error'));
     }
 
     public function testWorkNonexistentJobClassDeadLetters(): void
@@ -352,7 +368,7 @@ final class CoverageCoreQueueTest extends TestCase
         $this->assertTrue(Queue::work());
         $failed = Queue::getFailedJobs();
         $this->assertCount(1, $failed);
-        $this->assertStringContainsString('does not exist', (string) $failed[0]['error']);
+        $this->assertStringContainsString('does not exist', self::str($failed[0], 'error'));
     }
 
     public function testWorkJobWithoutInterfaceDeadLetters(): void
@@ -362,7 +378,7 @@ final class CoverageCoreQueueTest extends TestCase
         $this->assertTrue(Queue::work());
         $failed = Queue::getFailedJobs();
         $this->assertCount(1, $failed);
-        $this->assertStringContainsString('must implement QueueInterface', (string) $failed[0]['error']);
+        $this->assertStringContainsString('must implement QueueInterface', self::str($failed[0], 'error'));
     }
 
     public function testWorkFailingJobHonoursMaxAttemptsOverride(): void
@@ -409,7 +425,7 @@ final class CoverageCoreQueueTest extends TestCase
     {
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('timed out before execution started');
-        self::invokeStatic('executeWithTimeout', static function (): void {
+        self::invokeStatic('executeWithTimeout', function (): void {
             $this->fail('must not run');
         }, time() - 1);
     }
@@ -570,7 +586,7 @@ final class CoverageCoreQueueTest extends TestCase
     {
         Queue::fake();
         Queue::push(CovLaneBSuccessJob::class, ['to' => 'a@x.io']);
-        Queue::assertPushed(CovLaneBSuccessJob::class, fn ($d) => $d['to'] === 'a@x.io');
+        Queue::assertPushed(CovLaneBSuccessJob::class, fn (array $d): bool => $d['to'] === 'a@x.io');
         Queue::assertNotPushed(CovLaneBPlainJob::class);
         $this->assertCount(1, Queue::getFakedJobs());
     }
@@ -610,14 +626,14 @@ final class CoverageCoreQueueTest extends TestCase
         $this->assertTrue(Queue::work());
         $failed = Queue::getFailedJobs();
         $this->assertCount(1, $failed);
-        $this->assertStringContainsString('invalid JSON', (string) $failed[0]['error']);
+        $this->assertStringContainsString('invalid JSON', self::str($failed[0], 'error'));
         $this->assertTrue($this->redisDeadContains('not-json-CovLaneB-payload'));
 
         $driver->push('default', '[1,2,"CovLaneB"]');
         $this->assertTrue(Queue::work());
         $failed = Queue::getFailedJobs();
         $this->assertCount(2, $failed);
-        $this->assertStringContainsString('JSON array', (string) $failed[0]['error']);
+        $this->assertStringContainsString('JSON array', self::str($failed[0], 'error'));
         $this->assertTrue($this->redisDeadContains('[1,2,"CovLaneB"]'));
     }
 
