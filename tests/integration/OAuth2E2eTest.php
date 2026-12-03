@@ -62,12 +62,25 @@ final class OAuth2E2eTest extends TestCase
         ]);
         file_put_contents(self::$tmpDir . '/.env', $env);
 
-        // Free port.
-        $sock = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
-        socket_bind($sock, '127.0.0.1', 0);
-        socket_getsockname($sock, $addr, $port);
-        socket_close($sock);
-        self::$port = (int) $port;
+        // Free port — probed with fsockopen, like
+        // ApiContractStrictTest::startServer(). The old code used
+        // socket_create()/socket_bind(), which need ext-sockets: not a
+        // framework requirement, and missing from the Windows CI PHP,
+        // so setUpBeforeClass errored on windows-latest (3 Dec 2026).
+        $port = 0;
+        for ($i = 0; $i < 20; $i++) {
+            $candidate = random_int(18100, 18299);
+            $probe = @fsockopen('127.0.0.1', $candidate, $errno, $errstr, 0.2);
+            if ($probe === false) {
+                $port = $candidate;
+                break;
+            }
+            fclose($probe);
+        }
+        if ($port === 0) {
+            self::fail('Could not find a free port for the OAuth2 server.');
+        }
+        self::$port = $port;
 
         // Clients in the server's DB (before the server starts).
         Database::configure(['driver' => 'sqlite', 'database' => $dbFile]);
