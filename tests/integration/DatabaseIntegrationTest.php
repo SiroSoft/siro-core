@@ -149,7 +149,9 @@ final class DatabaseIntegrationTest extends TestCase
         $pdo->exec('CREATE TEMPORARY TABLE test_items (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100))');
         $pdo->exec("INSERT INTO test_items (name) VALUES ('test1'), ('test2')");
         $rows = $pdo->query('SELECT COUNT(*) as cnt FROM test_items')->fetch();
-        $this->assertSame('2', $rows['cnt']);
+        // mysqlnd returns COUNT(*) as int, not string (CI 1 Dec 2026:
+        // `2` is not identical to `'2'`). Cast like the SQLite sibling.
+        $this->assertSame(2, (int) $rows['cnt']);
     }
 
     #[RequiresPhpExtension('pdo_mysql')]
@@ -163,8 +165,12 @@ final class DatabaseIntegrationTest extends TestCase
         $pdo->exec("INSERT INTO test_qb (name, value) VALUES ('a', 10), ('b', 20), ('c', 30)");
 
         Database::configure([
+            // The CI MySQL service creates ONLY `test_siro` (MYSQL_DATABASE);
+            // mysql:8.4 ships no `test` database, so connecting to `test`
+            // failed with SQLSTATE[HY000] [1049] Unknown database 'test'
+            // in both DB-smoke jobs (CI 1 Dec 2026).
             'driver' => 'mysql', 'host' => '127.0.0.1', 'port' => 3306,
-            'database' => 'test', 'username' => 'root', 'password' => '',
+            'database' => 'test_siro', 'username' => 'root', 'password' => '',
         ]);
         $pdo2 = Database::connection();
         $this->assertNotNull($pdo2);

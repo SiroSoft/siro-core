@@ -42,7 +42,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql, sodium
           coverage: none
       - name: Validate composer.json
         run: composer validate --no-check-all --no-check-publish
@@ -181,7 +181,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_mysql, pdo_pgsql, json, mbstring, openssl, fileinfo, curl
+          extensions: pdo, pdo_mysql, pdo_pgsql, json, mbstring, openssl, fileinfo, curl, sodium
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
       - name: Verify ${{ matrix.db }} connection
@@ -207,7 +207,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql, sodium
           coverage: none
       - name: Cache dependencies
         uses: actions/cache@v4
@@ -248,7 +248,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium
       - name: PHP syntax check
         shell: bash
         run: |
@@ -269,7 +269,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql, sodium
           coverage: none
       - name: Cache dependencies
         uses: actions/cache@v4
@@ -296,7 +296,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium
           coverage: xdebug
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
@@ -357,7 +357,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, redis
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, redis, sodium
           coverage: xdebug
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
@@ -404,7 +404,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
       - name: Run benchmarks
@@ -420,7 +420,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
       - name: Run release technical gate

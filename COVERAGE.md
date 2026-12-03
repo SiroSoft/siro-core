@@ -5,11 +5,11 @@
 > **Chưa đo lại coverage ở v1.6.1 — các % dưới đây vẫn là baseline đo lần
 > cuối ở v0.40.0 (2026-08-20), giữ nguyên, không bịa số mới.** Máy hiện tại
 > (2026-11-30, PHP 8.4.28) đã có xdebug 3.5.3 (cài lại sau VM restart
-> 30/11), nhưng full suite ~23.279 test chạy coverage vẫn chưa đo lại
+> 03/12), nhưng full suite ~23.306 test chạy coverage vẫn chưa đo lại
 > (rất lâu) — muốn đo lại, chạy `vendor/bin/phpunit --coverage-text`.
 >
-> Mốc thay thế đã verify ở vòng fix post-v1.6.1 (chưa release): `scripts/release-check.php` exit 0 —
-> **23.279 tests / 45.163 assertions, 0 failures** (30/11/2026), PHPStan level
+> Mốc thay thế đã verify ở vòng fix CI-red (03/12/2026): `scripts/release-check.php` exit 0 —
+> **23.306 tests / 45.257 assertions, 0 failures** (03/12/2026), PHPStan level
 > max 0 lỗi, in-process re-boot min 0,39–0,57 ms (best case, warm OPcache;
 > fresh-process cold start ~85–120 ms — re-measured 30/11/2026).
 

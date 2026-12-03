@@ -36,7 +36,11 @@ final class Post161HttpTest extends TestCase
     private const S3_PORT = 18908;
 
     /** @var array<int, int> */
-    private array $serverPids = [];
+    /** @var array<int, resource> port => proc_open handle for the mock server. */
+    private array $serverProcesses = [];
+
+    /** @var array<int, array<string, string|false>> port => env var => previous value (false = was unset). */
+    private array $savedServerEnv = [];
 
     private string $s3LogFile = '';
 
@@ -522,9 +526,19 @@ final class Post161HttpTest extends TestCase
     {
         Http::allowPrivateIp(true);
         $this->startServer(self::PORT);
-        $response = Http::get($this->baseUrl() . '/redir-multi-location');
+        try {
+            $response = Http::get($this->baseUrl() . '/redir-multi-location');
+        } catch (RuntimeException $e) {
+            // libcurl >= 8.17 (curl PR #19134) rejects a response carrying
+            // two differing Location headers at the transfer level, before
+            // the client ever sees the headers. Failing closed is the
+            // correct outcome on such transports (browsers error too) —
+            // the invariant is that the FIRST Location is never followed.
+            $this->assertStringContainsString('Multiple Location headers', $e->getMessage());
+            return;
+        }
         $this->assertSame(200, $response->status());
-        // Last Location wins (like curl): /canary, not the first /ok.
+        // Last Location wins (like curl <= 8.5): /canary, not the first /ok.
         $this->assertSame('CANARY-SSRF-HIT', $response->body());
     }
 
@@ -532,7 +546,14 @@ final class Post161HttpTest extends TestCase
     {
         Http::allowPrivateIp(true);
         $this->startServer(self::PORT);
-        $response = Http::stream('GET', $this->baseUrl() . '/redir-multi-location');
+        try {
+            $response = Http::stream('GET', $this->baseUrl() . '/redir-multi-location');
+        } catch (RuntimeException $e) {
+            // See testMultiLocationGetFollowsLast: libcurl >= 8.17 fails
+            // the transfer before the headers reach the client.
+            $this->assertStringContainsString('Multiple Location headers', $e->getMessage());
+            return;
+        }
         $this->assertSame(200, $response->status());
         $this->assertSame('CANARY-SSRF-HIT', $response->body());
     }
@@ -827,19 +848,41 @@ final class Post161HttpTest extends TestCase
     private function startPhpServer(int $port, string $router, array $env): void
     {
         $key = $port;
-        if (isset($this->serverPids[$key])) {
+        if (isset($this->serverProcesses[$key])) {
             return;
         }
         $log = sys_get_temp_dir() . '/post161-mock-server-' . $port . '.log';
-        // Env vars must reach the router via the shell environment.
-        $envAssignments = '';
+        // Env vars must reach the router via the process environment.
+        // proc_open inherits the parent environment, so set them with
+        // putenv() (saved + restored in stopServers) instead of the old
+        // shell-prefix form.
+        $saved = [];
         foreach ($env as $assignment) {
-            $envAssignments .= $assignment . ' ';
+            $pos = strpos($assignment, '=');
+            if ($pos === false) {
+                continue;
+            }
+            $name = substr($assignment, 0, $pos);
+            $saved[$name] = getenv($name);
+            putenv($assignment);
         }
-        $command = $envAssignments . 'php8.4 -S 127.0.0.1:' . $port . ' ' . escapeshellarg($router)
-            . ' > ' . escapeshellarg($log) . ' 2>&1 & echo $!';
-        $pid = (int) trim((string) shell_exec($command));
-        $this->serverPids[$key] = $pid > 0 ? $pid : 0;
+        $this->savedServerEnv[$key] = $saved;
+        // proc_open with PHP_BINARY, not a hardcoded `php8.4`: the
+        // versioned binary exists on Ubuntu CI runners but not on
+        // macOS/Windows, where the mock server never started and
+        // every live-HTTP test failed. Array form: no shell, so this
+        // also works under cmd.exe, where `& echo $!` backgrounding
+        // does not exist.
+        $process = proc_open(
+            [PHP_BINARY, '-S', '127.0.0.1:' . $port, $router],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'w']],
+            $pipes
+        );
+        if (!is_resource($process)) {
+            $this->stopServers();
+            $this->fail('Mock server did not start on port ' . $port);
+        }
+        $this->serverProcesses[$key] = $process;
         $deadline = microtime(true) + 5.0;
         while (microtime(true) < $deadline) {
             $socket = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
@@ -849,15 +892,27 @@ final class Post161HttpTest extends TestCase
             }
             usleep(100000);
         }
+        $this->stopServers();
         $this->fail('Mock server did not start on port ' . $port);
     }
 
     private function stopServers(): void
     {
-        foreach ($this->serverPids as $port => $pid) {
-            if ($pid > 0) {
-                @shell_exec('kill ' . $pid . ' 2>/dev/null');
+        foreach ($this->serverProcesses as $port => $process) {
+            proc_terminate($process);
+            $deadline = microtime(true) + 2.0;
+            while (microtime(true) < $deadline) {
+                $status = proc_get_status($process);
+                if (!$status['running']) {
+                    break;
+                }
+                usleep(50000);
             }
+            $status = proc_get_status($process);
+            if ($status['running']) {
+                proc_terminate($process, 9);
+            }
+            proc_close($process);
             $deadline = microtime(true) + 3.0;
             while (microtime(true) < $deadline) {
                 $socket = @fsockopen('127.0.0.1', (int) $port, $errno, $errstr, 0.2);
@@ -868,6 +923,16 @@ final class Post161HttpTest extends TestCase
                 usleep(100000);
             }
         }
-        $this->serverPids = [];
+        $this->serverProcesses = [];
+        foreach ($this->savedServerEnv as $saved) {
+            foreach ($saved as $name => $previous) {
+                if ($previous === false) {
+                    putenv($name);
+                } else {
+                    putenv($name . '=' . $previous);
+                }
+            }
+        }
+        $this->savedServerEnv = [];
     }
 }

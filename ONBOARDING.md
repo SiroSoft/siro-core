@@ -110,8 +110,8 @@ php vendor/bin/phpstan analyse --level=max   # static analysis, level max
 php scripts/release-check.php               # full gate: tests + PHPStan + audit
 ```
 
-The gate is 23,279 tests / 45,163 assertions, 0 failures
-(verified 30 Nov 2026 on the post-v1.6.1 fix round, unreleased;
+The gate is 23,306 tests / 45,257 assertions, 0 failures
+(verified 3 Dec 2026 on the CI-red fix round;
 v1.6.1 released at 22,940 / 42,808). Keep it green — see [COVERAGE.md](COVERAGE.md).
 
 ## 6. When something fails — the debug workflow

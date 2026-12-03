@@ -13,7 +13,7 @@ final class AiChatSessionTest extends TestCase
 {
     private const PORT = 18901;
 
-    private ?int $serverPid = null;
+    private $serverProcess = null;
 
     protected function setUp(): void
     {
@@ -150,7 +150,7 @@ final class AiChatSessionTest extends TestCase
 
     private function startServer(): void
     {
-        if ($this->serverPid !== null) {
+        if ($this->serverProcess !== null) {
             return;
         }
         $router = __DIR__ . '/../fixtures/sse-mock-server.php';
@@ -158,10 +158,22 @@ final class AiChatSessionTest extends TestCase
         $attempts = 0;
         while ($attempts < 3) {
             $attempts++;
-            $cmd = 'php8.4 -S 127.0.0.1:' . self::PORT
-                . ' ' . escapeshellarg($router) . ' > ' . escapeshellarg($log) . ' 2>&1 & echo $!';
-            $pid = (int) trim((string) shell_exec($cmd));
-            $this->serverPid = $pid > 0 ? $pid : null;
+            // proc_open with PHP_BINARY, not a hardcoded `php8.4`: the
+            // versioned binary exists on Ubuntu CI runners but not on
+            // macOS/Windows, where the mock server never started and
+            // every live-HTTP test failed. Array form: no shell, so this
+            // also works under cmd.exe, where `& echo $!` backgrounding
+            // does not exist.
+            $process = proc_open(
+                [PHP_BINARY, '-S', '127.0.0.1:' . self::PORT, $router],
+                [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'w']],
+                $pipes
+            );
+            if (!is_resource($process)) {
+                $this->stopServer();
+                continue;
+            }
+            $this->serverProcess = $process;
             $deadline = microtime(true) + 5.0;
             while (microtime(true) < $deadline) {
                 $socket = @fsockopen('127.0.0.1', self::PORT, $errno, $errstr, 0.2);
@@ -178,12 +190,25 @@ final class AiChatSessionTest extends TestCase
 
     private function stopServer(): void
     {
-        if ($this->serverPid === null) {
+        if ($this->serverProcess === null) {
             return;
         }
-        $pid = $this->serverPid;
-        $this->serverPid = null;
-        @shell_exec('kill ' . $pid . ' 2>/dev/null');
+        $process = $this->serverProcess;
+        $this->serverProcess = null;
+        proc_terminate($process);
+        $deadline = microtime(true) + 2.0;
+        while (microtime(true) < $deadline) {
+            $status = proc_get_status($process);
+            if (!$status['running']) {
+                break;
+            }
+            usleep(50000);
+        }
+        $status = proc_get_status($process);
+        if ($status['running']) {
+            proc_terminate($process, 9);
+        }
+        proc_close($process);
         // Wait until the port is actually free: php -S dies asynchronously
         // and a stale listener makes the next startServer() bind fail while
         // fsockopen still succeeds against the dying process.

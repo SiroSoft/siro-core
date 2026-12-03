@@ -28,7 +28,7 @@ final class AiSimilaritySearchTest extends TestCase
 
     private const FAKE_KEY = 'sk-test-fake-key-a5';
 
-    private static int $serverPid = 0;
+    private static $serverProcess = null;
 
     private static bool $serverOwned = false;
 
@@ -62,12 +62,19 @@ final class AiSimilaritySearchTest extends TestCase
         }
 
         $log = $tmp . '/mock-server.log';
-        $pid = (int) trim((string) shell_exec(
-            'php8.4 -S 127.0.0.1:' . self::MOCK_PORT . ' ' . escapeshellarg(self::$routerPath)
-            . ' > ' . escapeshellarg($log) . ' 2>&1 & echo $!',
-        ));
-        self::$serverPid = $pid;
-        self::$serverOwned = $pid > 0;
+        // proc_open with PHP_BINARY, not a hardcoded `php8.4`: the
+        // versioned binary exists on Ubuntu CI runners but not on
+        // macOS/Windows, where the mock server never started and the
+        // whole class failed in setUpBeforeClass. Array form: no shell,
+        // so this also works under cmd.exe, where `& echo $!`
+        // backgrounding does not exist.
+        $process = proc_open(
+            [PHP_BINARY, '-S', '127.0.0.1:' . self::MOCK_PORT, self::$routerPath],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'w']],
+            $pipes
+        );
+        self::$serverProcess = is_resource($process) ? $process : null;
+        self::$serverOwned = is_resource($process);
 
         $deadline = microtime(true) + 10.0;
         while (microtime(true) < $deadline) {
@@ -82,14 +89,24 @@ final class AiSimilaritySearchTest extends TestCase
 
     public static function tearDownAfterClass(): void
     {
-        if (self::$serverOwned && self::$serverPid > 0) {
-            if (function_exists('posix_kill')) {
-                posix_kill(self::$serverPid, SIGTERM);
-            } else {
-                exec('kill ' . self::$serverPid);
+        if (self::$serverOwned && self::$serverProcess !== null) {
+            $process = self::$serverProcess;
+            proc_terminate($process);
+            $deadline = microtime(true) + 2.0;
+            while (microtime(true) < $deadline) {
+                $status = proc_get_status($process);
+                if (!$status['running']) {
+                    break;
+                }
+                usleep(50000);
             }
+            $status = proc_get_status($process);
+            if ($status['running']) {
+                proc_terminate($process, 9);
+            }
+            proc_close($process);
         }
-        self::$serverPid = 0;
+        self::$serverProcess = null;
         self::$serverOwned = false;
         parent::tearDownAfterClass();
     }

@@ -167,7 +167,10 @@ echo is_file($logFile) && str_contains((string) file_get_contents($logFile), 'ti
     : "WARNING_MISSING\n";
 PHP;
         file_put_contents($fixture, str_replace('__AUTOLOAD__', $autoload, $code));
-        $cmd = 'php8.4 -d disable_functions=pcntl_alarm,pcntl_signal,pcntl_async_signals,pcntl_signal_get_handler '
+        // PHP_BINARY, not a hardcoded `php8.4` (absent on macOS/Windows
+        // runners — this test failed there with empty output).
+        $cmd = escapeshellarg(PHP_BINARY)
+            . ' -d disable_functions=pcntl_alarm,pcntl_signal,pcntl_async_signals,pcntl_signal_get_handler '
             . escapeshellarg($fixture) . ' ' . escapeshellarg($this->tmp) . ' 2>&1';
         $output = (string) shell_exec($cmd);
         $this->assertStringContainsString('RETURNED', $output, 'without pcntl the job runs to completion: ' . $output);
