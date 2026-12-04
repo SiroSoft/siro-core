@@ -160,11 +160,14 @@ final class SmtpMailProvider implements MailProvider
             if ($encryption === 'tls' || $encryption === 'starttls') {
                 $this->smtpCommand($socket, 'STARTTLS');
                 $this->smtpReadResponse($socket);
-                $sslContext = stream_context_create(['ssl' => [
-                    'verify_peer' => filter_var(Env::get('MAIL_SSL_VERIFY', 'true'), FILTER_VALIDATE_BOOLEAN),
-                    'verify_peer_name' => filter_var(Env::get('MAIL_SSL_VERIFY', 'true'), FILTER_VALIDATE_BOOLEAN),
-                ]]);
-                if (!stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT, $sslContext)) {
+                // stream_socket_enable_crypto() takes a session *stream* as its
+                // 4th argument, not a context: passing the context resource
+                // throws TypeError ("not a valid stream resource"). Apply the
+                // verify options to the socket's own context instead.
+                $verify = filter_var(Env::get('MAIL_SSL_VERIFY', 'true'), FILTER_VALIDATE_BOOLEAN);
+                stream_context_set_option($socket, 'ssl', 'verify_peer', $verify);
+                stream_context_set_option($socket, 'ssl', 'verify_peer_name', $verify);
+                if (!stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) {
                     throw new RuntimeException('SMTP STARTTLS negotiation failed');
                 }
                 $this->smtpCommand($socket, 'EHLO localhost');
