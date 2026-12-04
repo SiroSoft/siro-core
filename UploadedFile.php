@@ -237,7 +237,8 @@ final class UploadedFile
         $expectedMimes = self::MIME_MAP[$ext];
         $actualMime = $this->getMimeType();
 
-        return in_array($actualMime, $expectedMimes, true);
+        return in_array($actualMime, $expectedMimes, true)
+            && in_array($actualMime, $allowedMimes, true);
     }
 
     public function hash(): ?string
