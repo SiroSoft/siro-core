@@ -6,6 +6,7 @@ namespace Siro\Core\Tests\Unit;
 
 use PDO;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Siro\Core\Cache;
 use Siro\Core\Database;
 use Siro\Core\DB\DatabaseConnectionException;
@@ -129,6 +130,63 @@ final class CoverageDbAiDatabaseInstanceTest extends TestCase
             $this->assertSame('pgsql', $e->getDriver());
             $this->assertSame('127.0.0.1', $e->getDbHost());
             $this->assertStringContainsString('Cannot connect to pgsql database at 127.0.0.1:5432', $e->getMessage());
+        }
+    }
+
+    public function testPgsqlConnectionWithDefaultCharset(): void
+    {
+        // Regression: the pgsql DSN passed the MySQL default charset
+        // utf8mb4 as --client_encoding, which PostgreSQL rejects
+        // (FATAL: invalid value for parameter "client_encoding").
+        // A pgsql connection with NO charset configured must connect,
+        // with client_encoding UTF8. Skipped when no local cluster.
+        if (!extension_loaded('pdo_pgsql')) {
+            $this->markTestSkipped('pdo_pgsql not available');
+        }
+        try {
+            $this->runPsql('DROP DATABASE IF EXISTS siro_covc_di_pg');
+            $this->runPsql('DROP ROLE IF EXISTS covc_di_pg');
+            $this->runPsql('CREATE DATABASE siro_covc_di_pg');
+            $this->runPsql("CREATE ROLE covc_di_pg LOGIN PASSWORD 'covc-di-pg-test'");
+            $this->runPsql('ALTER DATABASE siro_covc_di_pg OWNER TO covc_di_pg');
+        } catch (RuntimeException $e) {
+            $this->markTestSkipped('PostgreSQL not available: ' . $e->getMessage());
+        }
+        $pdo = null;
+        try {
+            Database::configure([
+                'driver' => 'pgsql',
+                'host' => '127.0.0.1',
+                'port' => 5432,
+                'database' => 'siro_covc_di_pg',
+                'username' => 'covc_di_pg',
+                'password' => 'covc-di-pg-test',
+                // NOTE: no 'charset' — the default must work.
+            ], 'pgdefault');
+            $pdo = Database::connection('pgdefault');
+            $this->assertInstanceOf(PDO::class, $pdo);
+            $this->assertSame('1', (string) $pdo->query('SELECT 1')->fetchColumn());
+            $this->assertSame('UTF8', (string) $pdo->query('SHOW client_encoding')->fetchColumn());
+        } finally {
+            // Drop the local PDO reference first: DROP DATABASE fails
+            // while any session is still connected to it.
+            $pdo = null;
+            Database::purgeAll();
+            try {
+                $this->runPsql('DROP DATABASE IF EXISTS siro_covc_di_pg');
+                $this->runPsql('DROP ROLE IF EXISTS covc_di_pg');
+            } catch (RuntimeException) {
+            }
+        }
+    }
+
+    private function runPsql(string $sql): void
+    {
+        $cmd = 'su postgres -c '
+            . escapeshellarg('psql -v ON_ERROR_STOP=1 -c ' . escapeshellarg($sql));
+        exec($cmd, $output, $code);
+        if ($code !== 0) {
+            throw new RuntimeException('psql failed (' . $sql . '): ' . implode("\n", $output));
         }
     }
 

@@ -16,7 +16,7 @@ use Siro\Core\Session;
  */
 final class CoverageLaneDSessionTest extends TestCase
 {
-    private const REDIS_DB = 0;
+    private const REDIS_DB = 15;
 
     /** @var array<string, string|false|null> */
     private array $savedEnv = [];
@@ -211,7 +211,7 @@ final class CoverageLaneDSessionTest extends TestCase
 
     public function testRedisSessionAuthenticatesWithPassword(): void
     {
-        $this->raw->select(0);
+        $this->raw->select(self::REDIS_DB);
         $this->raw->config('SET', 'requirepass', 'cov-lane-d-secret');
         try {
             $this->setEnv(['REDIS_PASSWORD' => 'cov-lane-d-secret']);
@@ -231,6 +231,41 @@ final class CoverageLaneDSessionTest extends TestCase
             $this->raw->close();
             $this->raw = new \Redis();
             $this->raw->connect('127.0.0.1', 6379, 1.0);
+            $this->raw->select(self::REDIS_DB);
+        }
+    }
+
+    public function testRedisSessionUsesConfiguredRedisDb(): void
+    {
+        // Session::getRedis() must honour REDIS_DB (the same key the Redis
+        // cache driver reads): with REDIS_DB=14 the session key must land
+        // in DB 14 and NOT in DB 0. Uses DB 14, deliberately different
+        // from the class-wide REDIS_DB=15, to prove the env value drives it.
+        $this->setEnv(['REDIS_DB' => '14']);
+        self::resetSessionRedis();
+        $id = '';
+        try {
+            $session = new Session('redis');
+            $session->start();
+            // start() regenerates the id for a fresh session, so the
+            // asserted id must come from getId(), not a pre-chosen one.
+            $id = $session->getId();
+            $this->sessionId = $id;
+            $session->set('db_probe', 'yes');
+            $session->save();
+            $this->raw->select(14);
+            $this->assertSame(1, $this->raw->exists('session:' . $id));
+            $this->raw->select(0);
+            $this->assertSame(0, $this->raw->exists('session:' . $id));
+        } finally {
+            // Delete only this test's own key, from both DBs.
+            try {
+                $this->raw->select(14);
+                $this->raw->del('session:' . $id);
+                $this->raw->select(0);
+                $this->raw->del('session:' . $id);
+            } catch (\Throwable) {
+            }
             $this->raw->select(self::REDIS_DB);
         }
     }
