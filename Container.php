@@ -340,8 +340,8 @@ final class Container
             throw new RuntimeException("Circular dependency detected: {$chain} -> {$class}");
         }
         if (count($this->resolvingStack) >= self::MAX_RESOLVE_DEPTH) {
-            throw new RuntimeException("Maximum resolution depth ({self::MAX_RESOLVE_DEPTH}) exceeded. Possible " .
-                "circular dependency.");
+            throw new RuntimeException('Maximum resolution depth (' . self::MAX_RESOLVE_DEPTH
+                . ') exceeded. Possible circular dependency.');
         }
 
         $this->resolvingStack[$class] = 1;
