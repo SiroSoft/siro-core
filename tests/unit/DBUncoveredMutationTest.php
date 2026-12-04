@@ -46,8 +46,11 @@ final class DBUncoveredMutationTest extends TestCase
         $join = $this->makeJoin();
         $join->where('orders.status', '=', 'active');
         $this->assertCount(1, $join->conditions);
-        $this->assertSame('?', $join->conditions[0]['first']);
-        $this->assertSame(['orders.status', 'active'], $join->conditions[0]['bindings']);
+        // where() compares a COLUMN against a VALUE: the column stays a
+        // quoted identifier at compile time, the value is the binding.
+        $this->assertSame('orders.status', $join->conditions[0]['first']);
+        $this->assertSame('value', $join->conditions[0]['kind']);
+        $this->assertSame(['active'], $join->conditions[0]['bindings']);
     }
 
     public function testJoinClauseNormalizesOperator(): void
@@ -86,7 +89,7 @@ final class DBUncoveredMutationTest extends TestCase
         $join->on('users.id', '=', 'orders.user_id');
         $join->where('orders.status', '=', 'active');
         $compiled = $join->compile();
-        $this->assertSame('`users`.`id` = `orders`.`user_id` AND ? = ?', $compiled);
+        $this->assertSame('`users`.`id` = `orders`.`user_id` AND `orders`.`status` = :join_0', $compiled);
     }
 
     public function testJoinClauseCompileOrOn(): void

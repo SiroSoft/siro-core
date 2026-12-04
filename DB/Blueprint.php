@@ -103,9 +103,16 @@ final class Blueprint
         return $this->addColumn('integer', $name);
     }
 
+    /**
+     * Foreign key to another table's id() column: an unsigned BIGINT
+     * (MySQL) / BIGINT (PostgreSQL) / INTEGER (SQLite), matching the
+     * type id() compiles to on each driver. Previously this delegated
+     * to string(36), whose VARCHAR(36)/TEXT could never reference an
+     * id() column (MySQL error 3780).
+     */
     public function foreignId(string $name): Column
     {
-        return $this->string($name, 36);
+        return $this->addColumn('foreignId', $name);
     }
 
     public function smallint(string $name): Column
@@ -561,6 +568,11 @@ final class Blueprint
                 'pgsql' => 'BIGINT',
                 'sqlite' => 'INTEGER',
                 default => 'BIGINT' . ($unsigned ? ' UNSIGNED' : ''),
+            },
+            'foreignId' => $q . ' ' . match ($this->driver) {
+                'pgsql' => 'BIGINT',
+                'sqlite' => 'INTEGER',
+                default => 'BIGINT UNSIGNED',
             },
             'decimal' => sprintf('%s DECIMAL(%d,%d)', $q, $precision, $scale),
             'float' => $q . ' ' . match ($this->driver) {

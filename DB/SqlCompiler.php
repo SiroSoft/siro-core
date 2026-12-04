@@ -192,6 +192,7 @@ final class SqlCompiler
     ): array {
         [$whereSql, $whereBindings] = $this->compileWhere($wheres, $bindings);
         [$havingSql, $havingBindings] = $this->compileHaving($havings, $bindings);
+        [$joinSql, $joinBindings] = $this->compileJoinsWithBindings($joins);
 
         $quotedColumns = [];
         foreach ($columns as $column) {
@@ -216,7 +217,7 @@ final class SqlCompiler
         }
         $prefix = $distinct ? 'SELECT DISTINCT ' : 'SELECT ';
         $sql = sprintf('%s%s FROM %s', $prefix, implode(', ', $quotedColumns), $this->quoteTable($table));
-        $sql .= $this->compileJoins($joins);
+        $sql .= $joinSql;
         $sql .= $whereSql;
         $sql .= $this->compileGroupBy($groups);
         $sql .= $havingSql;
@@ -233,7 +234,7 @@ final class SqlCompiler
             $sql .= ' ' . $lockMode;
         }
 
-        return [$sql, [...$whereBindings, ...$havingBindings]];
+        return [$sql, [...$joinBindings, ...$whereBindings, ...$havingBindings]];
     }
 
     /**
@@ -259,22 +260,23 @@ final class SqlCompiler
     ): array {
         [$whereSql, $whereBindings] = $this->compileWhere($wheres, $bindings);
         [$havingSql, $havingBindings] = $this->compileHaving($havings, $bindings);
+        [$joinSql, $joinBindings] = $this->compileJoinsWithBindings($joins);
 
         if ($groups === []) {
             $sql = sprintf('SELECT COUNT(*) AS aggregate FROM %s', $this->quoteTable($table));
-            $sql .= $this->compileJoins($joins) . $whereSql . $havingSql;
-            return [$sql, [...$whereBindings, ...$havingBindings]];
+            $sql .= $joinSql . $whereSql . $havingSql;
+            return [$sql, [...$joinBindings, ...$whereBindings, ...$havingBindings]];
         }
 
         $subQuery = sprintf('SELECT 1 FROM %s', $this->quoteTable($table))
-            . $this->compileJoins($joins)
+            . $joinSql
             . $whereSql
             . $this->compileGroupBy($groups)
             . $havingSql;
 
         return [
             'SELECT COUNT(*) AS aggregate FROM (' . $subQuery . ') AS siro_count_table',
-            [...$whereBindings, ...$havingBindings]
+            [...$joinBindings, ...$whereBindings, ...$havingBindings]
         ];
     }
 
@@ -303,17 +305,18 @@ final class SqlCompiler
     ): array {
         [$whereSql, $whereBindings] = $this->compileWhere($wheres, $bindings);
         [$havingSql, $havingBindings] = $this->compileHaving($havings, $bindings);
+        [$joinSql, $joinBindings] = $this->compileJoinsWithBindings($joins);
 
         if ($groups === []) {
             $sql = sprintf('SELECT %s(%s) AS aggregate FROM %s', strtoupper($function), $this
                 ->quoteIdentifier($column), $this->quoteTable($table));
-            $sql .= $this->compileJoins($joins) . $whereSql . $havingSql;
-            return [$sql, [...$whereBindings, ...$havingBindings]];
+            $sql .= $joinSql . $whereSql . $havingSql;
+            return [$sql, [...$joinBindings, ...$whereBindings, ...$havingBindings]];
         }
 
         $subQuery = sprintf('SELECT %s(%s) AS aggregate FROM %s', strtoupper($function), $this
             ->quoteIdentifier($column), $this->quoteTable($table))
-            . $this->compileJoins($joins)
+            . $joinSql
             . $whereSql
             . $this->compileGroupBy($groups)
             . $havingSql;
@@ -321,28 +324,38 @@ final class SqlCompiler
         return [
             'SELECT ' . strtoupper($function) . '(aggregate) AS aggregate FROM (' . $subQuery .
                 ') AS siro_aggregate_table',
-            [...$whereBindings, ...$havingBindings],
+            [...$joinBindings, ...$whereBindings, ...$havingBindings],
         ];
     }
 
     /**
+     * Compile the JOIN fragments together with the bindings of any
+     * value conditions (JoinClause::where()/orWhere()), in SQL order.
+     * Join bindings are named :join_N and never collide with the
+     * where/having namespaces (:w_N / :h_N / :wi_N_M).
+     *
      * @param array<int, array{type:string, table:string, first?:string, operator?:string, second?:string,
      * clause?:JoinClause}> $joins
+     * @return array{0: string, 1: array<string, mixed>}
      */
-    public function compileJoins(array $joins): string
+    public function compileJoinsWithBindings(array $joins): array
     {
         if ($joins === []) {
-            return '';
+            return ['', []];
         }
 
         $parts = [];
+        /** @var array<string, mixed> $bindings */
+        $bindings = [];
+        $index = 0;
         foreach ($joins as $join) {
             if (isset($join['clause'])) {
                 /** @var JoinClause $clause */
                 $clause = $join['clause'];
                 $tableName = $join['table'] !== '' ? $join['table'] : $clause->table;
                 $table = $this->quoteIdentifier($tableName);
-                $conditions = $clause->compile();
+                [$conditions, $clauseBindings, $index] = $clause->compileWithBindings($index);
+                $bindings = [...$bindings, ...$clauseBindings];
                 $onClause = $conditions !== '' ? 'ON ' . $conditions : '';
                 $parts[] = sprintf(' %s JOIN %s %s', $join['type'], $table, $onClause);
             } else {
@@ -357,7 +370,16 @@ final class SqlCompiler
             }
         }
 
-        return implode('', $parts);
+        return [implode('', $parts), $bindings];
+    }
+
+    /**
+     * @param array<int, array{type:string, table:string, first?:string, operator?:string, second?:string,
+     * clause?:JoinClause}> $joins
+     */
+    public function compileJoins(array $joins): string
+    {
+        return $this->compileJoinsWithBindings($joins)[0];
     }
 
     /**

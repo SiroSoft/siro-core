@@ -1247,17 +1247,25 @@ class QueryBuilder
 
     /**
      * INSERT ... ON DUPLICATE KEY UPDATE (MySQL) / UPSERT.
-     * $data is the insert data, $update is the update-on-duplicate columns.
+     * $data is the insert data, $update is the update-on-duplicate columns,
+     * $conflict is the ON CONFLICT target columns (SQLite/PostgreSQL only;
+     * MySQL resolves conflicts from its unique keys and ignores it).
+     * When $conflict is null (or empty) it defaults to $update, preserving
+     * the previous behaviour where the updated columns doubled as the
+     * conflict target. Pass $conflict explicitly when the columns to
+     * update differ from the unique key, e.g. upsert($data, ['val'], ['code']).
      *
      * @param array<string, mixed> $data
      * @param array<int, string> $update Column names to update on duplicate key
+     * @param array<int, string>|null $conflict Conflict-target columns (sqlite/pgsql)
      */
-    public function upsert(array $data, array $update): int
+    public function upsert(array $data, array $update, ?array $conflict = null): int
     {
         if ($data === [] || $update === []) {
             return 0;
         }
 
+        $conflict = ($conflict === null || $conflict === []) ? $update : $conflict;
         $columns = array_keys($data);
         $placeholders = [];
         $values = [];
@@ -1280,7 +1288,7 @@ class QueryBuilder
             'pgsql', 'postgres', 'postgresql' => sprintf(
                 'INSERT INTO %s (%s) VALUES (%s) ON CONFLICT (%s) DO UPDATE SET %s',
                 $this->table, $cols, $vals,
-                implode(', ', $update),
+                implode(', ', $conflict),
                 implode(', ', array_map(fn(string $c): string => "{$c} = EXCLUDED.{$c}", $update))
             ),
             default => sprintf(
@@ -1288,7 +1296,7 @@ class QueryBuilder
                 $this->table,
                 $cols,
                 $vals,
-                implode(',', $update),
+                implode(',', $conflict),
                 implode(', ', array_map(fn(string $c): string => "{$c} = excluded.{$c}", $update))
             ),
         };
