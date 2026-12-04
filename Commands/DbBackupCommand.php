@@ -84,7 +84,7 @@ final class DbBackupCommand implements \Siro\Core\Commands\CommandInterface
      */
     private function sqliteBackup(array $config, string $backupDir, bool $compress): array
     {
-        Database::configure($config);
+        Database::configure($this->resolveDatabaseConfig($config));
         $pdo = Database::connection();
         $dbPath = $this->resolveDbPath($config);
         $manager = new BackupManager($pdo, $dbPath);
@@ -335,6 +335,31 @@ final class DbBackupCommand implements \Siro\Core\Commands\CommandInterface
             return ['driver' => 'sqlite'];
         }
         /** @var array<string, mixed> $config */
+        return $config;
+    }
+
+    /**
+     * Rewrite a relative SQLite `database` path to an absolute one
+     * against the project root before the config reaches
+     * Database::configure(). Without this, PDO resolves the relative
+     * path against the process CWD, so a skeleton app run from another
+     * directory silently backs up a different database than the one
+     * resolveDbPath() reports on. MySQL/MariaDB configs (database is a
+     * name, not a path) and ':memory:' pass through unchanged.
+     *
+     * @param array<string, mixed> $config
+     * @return array<string, mixed>
+     */
+    private function resolveDatabaseConfig(array $config): array
+    {
+        $driver = is_string($config['driver'] ?? null) ? $config['driver'] : '';
+        if ($driver !== 'sqlite' && $driver !== 'siro_lite') {
+            return $config;
+        }
+        $resolved = $this->resolveDbPath($config);
+        if ($resolved !== null) {
+            $config['database'] = $resolved;
+        }
         return $config;
     }
 
