@@ -464,6 +464,14 @@ final class Session
                 $redis->auth($password);
             }
 
+            // Same convention as the Redis cache driver (CacheInstance):
+            // honour REDIS_DB so sessions land in the configured database
+            // instead of always DB 0.
+            $database = (int) Env::get('REDIS_DB', '0');
+            if ($database > 0) {
+                $redis->select($database);
+            }
+
             self::$redisInstance = $redis;
             return $redis;
         } catch (\Throwable) {

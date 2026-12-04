@@ -92,7 +92,7 @@ final class DatabaseInstance implements DatabaseInterface
                 $host,
                 $port,
                 $database,
-                $charset
+                $this->pgsqlCharset($charset)
             ),
             'sqlite' => sprintf('sqlite:%s', $database === ':memory:' ? ':memory:' : $this
                 ->resolveSqlitePath($database)),
@@ -154,6 +154,21 @@ final class DatabaseInstance implements DatabaseInterface
     public function connections(): array
     {
         return array_keys($this->configs);
+    }
+
+    /**
+     * PostgreSQL rejects MySQL charset names: utf8mb4/utf8mb3/utf8 are not
+     * valid client_encoding values (FATAL: invalid value for parameter
+     * "client_encoding"). Map them to UTF8; any other charset is passed
+     * through unchanged so an explicitly configured PostgreSQL encoding
+     * (e.g. LATIN1) keeps working.
+     */
+    private function pgsqlCharset(string $charset): string
+    {
+        return match (strtolower($charset)) {
+            'utf8mb4', 'utf8mb3', 'utf8' => 'UTF8',
+            default => $charset,
+        };
     }
 
     private function resolveSqlitePath(string $path): string
