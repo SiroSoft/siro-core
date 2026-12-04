@@ -8,8 +8,9 @@ namespace Siro\Core;
  * Input validation engine.
  *
  * Supports rules: required, required_if, nullable, email, numeric, integer,
- * string, array, boolean, date, url, file, image, min, max, confirmed, in,
- * regex, unique, exists. Returns structured error messages.
+ * string, array, boolean (alias: bool), date, date_format, url, file, image,
+ * min, max, size, confirmed, in, regex, unique, exists.
+ * Returns structured error messages.
  * Messages are translated via Lang when available.
  * Custom rules can be registered via Validator::extend().
  *
@@ -138,11 +139,16 @@ final class Validator
         // Boolean validation: strict booleans plus the common JSON/form
         // spellings 1/0 and '1'/'0'/'true'/'false'. Anything else
         // ('yes', 'no', 'on', 2, ...) is rejected.
-        self::registerStrategy('boolean', function ($value) {
+        // 'bool' is an alias with identical semantics (issue #134:
+        // consumers written against Laravel-style rule names used
+        // 'bool', which the strict unknown-rule check rejected).
+        $booleanStrategy = function ($value) {
             return !in_array($value, [true, false, 1, 0, '1', '0', 'true', 'false'], true)
                 ? self::message('boolean', 'validation.boolean')
                 : null;
-        });
+        };
+        self::registerStrategy('boolean', $booleanStrategy);
+        self::registerStrategy('bool', $booleanStrategy);
 
         // Image validation: the value must be a valid uploaded image file.
         // UploadedFile::isImage() cross-checks the claimed extension
@@ -179,6 +185,40 @@ final class Validator
                 return null;
             }
             return self::message('date', 'validation.date');
+        });
+
+        // Date-format validation (issue #134): the value must be a
+        // string that parses under the given format AND round-trips
+        // exactly (same strictness as 'date'): impossible dates
+        // ('2026-02-30' under Y-m-d), non-padded fields ('2026-2-3'
+        // under Y-m-d) and trailing data all fail. A wrong-format
+        // value is a validation failure, never an exception; only a
+        // missing format parameter throws, because that is a
+        // programmer error in the rule string itself (and previously
+        // threw as an unknown rule anyway). Note the format cannot
+        // contain '|' — it would split the rule string, as in Laravel.
+        self::registerStrategy('date_format', function ($value, ?string $param): array|null {
+            if ($param === null || $param === '') {
+                throw new \InvalidArgumentException(
+                    "Validation rule 'date_format' requires a format parameter, e.g. 'date_format:Y-m-d'."
+                );
+            }
+            $fail = [self::message('date_format', 'validation.date_format'), ['format' => $param]];
+            if (!is_string($value) || str_contains($value, "\0")) {
+                return $fail;
+            }
+            $dt = \DateTimeImmutable::createFromFormat($param, $value);
+            if ($dt === false) {
+                return $fail;
+            }
+            $lastErrors = \DateTimeImmutable::getLastErrors();
+            if (
+                ($lastErrors !== false && ($lastErrors['warning_count'] > 0 || $lastErrors['error_count'] > 0))
+                || $dt->format($param) !== $value
+            ) {
+                return $fail;
+            }
+            return null;
         });
 
         // URL validation
@@ -287,6 +327,54 @@ final class Validator
             return null;
         });
 
+        // Size validation (issue #134, Laravel semantics adapted to
+        // this Validator's uniform min/max rule): the measured size
+        // must equal N exactly.
+        //   - numbers and numeric strings: the numeric value
+        //     (so '123' has size 123, NOT length 3 — same decision as
+        //     min/max; Laravel would measure length unless a numeric
+        //     rule is present, core deliberately does not)
+        //   - non-numeric strings: (trimmed) length, as in min/max
+        //   - arrays: element count
+        //   - valid uploaded files: size in KB (ceil), as in min/max
+        // Booleans always fail (not numeric, as in min/max); any other
+        // type fails. A missing or non-numeric parameter throws:
+        // a programmer error in the rule string (previously threw as
+        // an unknown rule anyway), never a silent pass.
+        self::registerStrategy('size', function ($value, ?string $param): array|null {
+            if ($param === null || !is_numeric($param)) {
+                throw new \InvalidArgumentException(
+                    "Validation rule 'size' requires a numeric parameter, e.g. 'size:3'."
+                );
+            }
+            $size = (float) $param;
+            $label = $size === floor($size) ? (string) (int) $size : (string) $size;
+            $fail = [self::message('size', 'validation.size'), ['size' => $label]];
+
+            if ($value instanceof UploadedFile) {
+                if (!$value->isValid()) {
+                    return $fail;
+                }
+                return (float) (int) ceil($value->getSize() / 1024) === $size ? null : $fail;
+            }
+            if (is_bool($value)) {
+                return $fail;
+            }
+            if (is_int($value) || is_float($value)) {
+                return (float) $value === $size ? null : $fail;
+            }
+            if (is_string($value)) {
+                if (is_numeric($value)) {
+                    return (float) $value === $size ? null : $fail;
+                }
+                return (float) strlen(trim($value)) === $size ? null : $fail;
+            }
+            if (is_array($value)) {
+                return (float) count($value) === $size ? null : $fail;
+            }
+            return $fail;
+        });
+
         // Confirmed validation
         self::registerStrategy('confirmed', function ($value, ?string $param, array $input, string $field): ?string {
             $confirmationField = $field . '_confirmation';
@@ -348,11 +436,17 @@ final class Validator
             $value = $input[$field] ?? null;
 
             // Reject arrays for scalar-only rules (type confusion).
-            // Rules opting into structures ('array', wildcard '.*.') are allowed.
+            // Rules opting into structures ('array', 'size:N' element
+            // count, wildcard '.*.') are allowed.
             if (is_array($value) && $value !== []) {
                 $fieldRules = explode('|', $ruleLine);
-                $allowsArray = in_array('array', $fieldRules, true)
-                    || in_array('file', $fieldRules, true);
+                $ruleNames = array_map(
+                    static fn (string $r): string => explode(':', $r, 2)[0],
+                    $fieldRules
+                );
+                $allowsArray = in_array('array', $ruleNames, true)
+                    || in_array('file', $ruleNames, true)
+                    || in_array('size', $ruleNames, true);
                 if (!$allowsArray && !isset($input[$field . '.*'])) {
                     $errors[$field][] = self::msg(
                         self::message('not_array', 'validation.not_array'),
@@ -686,6 +780,8 @@ final class Validator
             'validation.boolean' => ':field must be a boolean',
             'validation.array' => ':field must be an array',
             'validation.not_array' => ':field must not be an array',
+            'validation.size' => ':field must be :size',
+            'validation.date_format' => ':field must match the format :format',
         ];
 
         $msg = $defaults[$key] ?? $key;
