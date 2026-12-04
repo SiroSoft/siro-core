@@ -263,8 +263,7 @@ final class CoverageCoreSchemaTest extends TestCase
             Schema::create('covb_m_child', static function (Blueprint $t): void {
                 $t->id();
                 // bigint() compiles to BIGINT UNSIGNED on MySQL, matching
-                // id(). (foreignId() falls through to TEXT in
-                // compileColumnType and would fail with MySQL 3780.)
+                // id() — as does foreignId() since the lane-1 bug-fix round.
                 $t->bigint('parent_id');
                 $t->foreign('parent_id')->references('id')->on('covb_m_parent');
             });

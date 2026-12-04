@@ -60,6 +60,34 @@ Plain column names, `*`, `table.*`, and numeric literals still work unchanged.
 Behaviour fixes and small additive features only — no stable public API
 signature changes, no breaking changes.
 
+### DB/relations bug fixes (4 Dec 2026)
+
+- **`withCount()` counts now land on the model.** Previously the computed
+  `*_count` was silently discarded for any model with non-empty
+  `$fillable`. It is now written via `Model::setInternalAttribute()`.
+  Also fixed: an explicit alias is now the attribute name as documented —
+  `withCount('posts as post_count')` yields `post_count` (previously
+  `post_count_count`).
+- **`JoinClause::where()` now binds its value.** Previously it emitted
+  literal `? = ?` with bindings that were never substituted, silently
+  returning 0 rows. Join value conditions now compile to named
+  `:join_N` placeholders bound in SQL order. New symmetric
+  `orWhere()` and `JoinClause::compileWithBindings()` /
+  `SqlCompiler::compileJoinsWithBindings()`.
+- **`Blueprint::foreignId()` now matches `id()`.** It compiles to
+  `BIGINT UNSIGNED` (MySQL), `BIGINT` (PostgreSQL), `INTEGER` (SQLite)
+  instead of `VARCHAR(36)`/`TEXT`, so a foreign key against `id()` no
+  longer fails on MySQL with error 3780. Existing tables are unaffected;
+  only newly generated DDL changes.
+- **`QueryBuilder::upsert()` gains an optional conflict target.**
+  `upsert($data, $update, $conflict = null)`: on SQLite/PostgreSQL the
+  third argument is the `ON CONFLICT` target, separate from the `SET`
+  columns — e.g. `upsert(['code' => 'A', 'val' => 'y'], ['val'], ['code'])`
+  now updates the value instead of failing with `ON CONFLICT clause does
+  not match any PRIMARY KEY or UNIQUE constraint`. Omitting it preserves
+  the old behaviour (`$update` doubles as the conflict target). MySQL
+  ignores the third argument.
+
 ### API-key rate-limit plans now persist (P0-6 / O4)
 
 The `api_keys` table gains a `plan` column (`VARCHAR(50) NOT NULL DEFAULT

@@ -832,13 +832,20 @@ final class ModelQueryBuilder extends QueryBuilder
                 $counts[$fk] = is_numeric($countRaw) ? (int) $countRaw : 0;
             }
 
-            $countKey = str_replace('.', '_', (string) $alias) . '_count';
+            $countKey = $alias !== $relation
+                // An explicit `as` alias IS the attribute name (documented:
+                // withCount('posts as post_count') yields `post_count`).
+                ? str_replace('.', '_', (string) $alias)
+                : str_replace('.', '_', (string) $alias) . '_count';
             foreach ($models as $m) {
                 $id = $rel instanceof \Siro\Core\DB\Relations\BelongsTo
                     ? $m->getAttribute($rel->getForeignKey())
                     : $m->getAttribute('id');
                 $idStr = is_scalar($id) ? (string) $id : '0';
-                $m->setAttribute($countKey, $counts[$idStr] ?? 0);
+                // Counts are framework-computed, never user input: write
+                // them bypassing $fillable (setAttribute() would silently
+                // discard `*_count` for any model with non-empty $fillable).
+                $m->setInternalAttribute($countKey, $counts[$idStr] ?? 0);
             }
         }
     }

@@ -914,6 +914,24 @@ abstract class Model implements \JsonSerializable, \ArrayAccess
     }
 
     /**
+     * Set an attribute bypassing $fillable and mutators.
+     *
+     * Intended for framework-computed attributes (e.g. `{relation}_count`
+     * from withCount()) that are never mass-assigned by user code and must
+     * never be silently dropped by the fillable guard in setAttribute().
+     * Mirrors the value into $original for existing models, so the
+     * framework-computed value is loaded state — not a user edit — and
+     * save() never tries to persist a column that does not exist.
+     */
+    public function setInternalAttribute(string $key, mixed $value): void
+    {
+        $this->attributes[$key] = $value;
+        if ($this->exists) {
+            $this->original[$key] = $value;
+        }
+    }
+
+    /**
      * @param array<int, mixed> $parameters
      */
     public static function __callStatic(string $method, array $parameters): mixed
