@@ -200,7 +200,7 @@ for methodology and real HTTP throughput numbers.
 | Gate | Result |
 |------|--------|
 | PHPStan (Level Max) | **0 errors** |
-| Unit + Integration tests | **23,279 tests / 45,163 assertions — 0 failures** (verified gate on the post-v1.6.1 fix round, unreleased, 30 Nov 2026; v1.6.1 released at 22,940 / 42,808) |
+| Unit + Integration tests | **23,310 tests / 45,387 assertions — 0 failures** (verified gate on the release/1.6.3 branch, 4 Dec 2026; v1.6.2 released at 23,279 / 45,175) |
 | Mutation testing | MSI **~83%** (Auth 82%, Middleware 83%) — baseline measured at v0.40.0 (20 Aug 2026), not re-measured at v1.6.1; see [COVERAGE.md](COVERAGE.md) |
 | Composer audit | **0 vulnerabilities** |
 
