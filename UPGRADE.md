@@ -11,6 +11,20 @@ against v0.41.x continues to work unchanged.
 
 ---
 
+## v1.6.2 → v1.6.3 (2026-12-04)
+
+Behaviour fixes only — **no breaking changes**. The items below change behaviour that was previously broken or silently wrong; read them if you relied on the old behaviour.
+
+- **`withCount()` counts now land on the model.** Previously the count was silently discarded for any model with non-empty `$fillable`. An explicit alias is now the attribute name as documented (`withCount('pets as pet_count')` yields `pet_count`, not `pet_count_count`).
+- **`JoinClause::where()` now binds its values.** Previously it emitted literal `? = ?` with bindings that were never substituted, silently returning 0 rows. A new symmetric `orWhere()` is available.
+- **`Blueprint::foreignId()` now matches `id()`.** It compiled to `VARCHAR(36)`/`TEXT`, so a foreign key against `id()` failed on MySQL with error 3780. It now compiles to `BIGINT UNSIGNED` (MySQL), `BIGINT` (PostgreSQL), `INTEGER` (SQLite).
+- **`QueryBuilder::upsert()` takes an optional third `$conflict` parameter** separating the `ON CONFLICT` target from the `SET` columns (SQLite/PostgreSQL). Omitting it preserves the previous behaviour.
+- **Redis sessions now honour `REDIS_DB`.** Previously sessions always landed in DB 0.
+- **PostgreSQL connections with no charset configured now connect** (the default `utf8mb4` was rejected as `client_encoding`); the DSN maps MySQL charset names to `UTF8` for pgsql only.
+- **Relative SQLite `database` paths in the `Db*` commands now resolve against the project root**, not the current working directory.
+- **`UploadedFile::mimeMatchesExtension()` now enforces its `$allowedMimes` argument**: a consistent pair whose MIME is not in the allow-list returns `false` (the `image/jpg` alias is rejected when not listed, matching `isImage()`).
+- **`Container` max-depth errors now show the real number (64)** instead of the literal `{self::MAX_RESOLVE_DEPTH}` placeholder.
+
 ## v1.6.1 → v1.6.2 (2026-12-01)
 
 Behaviour fixes only — no stable public API signature changes. The items

@@ -1,5 +1,22 @@
 # Changelog — siro-core
 
+## v1.6.3 (2026-12-04)
+
+Patch release: 11 behaviour fixes backported from main (PRs #130–#133). **No breaking changes** — no stable public API signature changes; code written against v1.6.2 continues to work unchanged. This branch does NOT contain the v2.0.0 breaking changes from main (Gate `before()` hook signature, `select()`/`groupBy()` function-like-string rejection).
+
+### Fixed
+- `Session::getRedis()` now honours `REDIS_DB` (same convention as the Redis cache driver): sessions land in the configured database instead of always DB 0.
+- The pgsql DSN no longer passes the MySQL default charset `utf8mb4` as `client_encoding` (PostgreSQL rejects it): MySQL charset names (`utf8mb4`/`utf8mb3`/`utf8`) are mapped to `UTF8` for the pgsql driver only; other charsets pass through unchanged.
+- `withCount()` silently dropped every count: `ModelQueryBuilder::loadCountsIntoModels()` wrote via `Model::setAttribute()`, which discards non-fillable keys, so `*_count` never landed on any model with non-empty `$fillable`. Counts are now written via the new `Model::setInternalAttribute()`, which bypasses `$fillable`/mutators and mirrors the value into `$original`, so `save()` never tries to persist a `*_count` column. Also fixed in the same method: an explicit alias is now the attribute name as documented — `withCount('pets as pet_count')` yields `pet_count`, not `pet_count_count`.
+- `JoinClause::where()` emitted broken SQL: it stored literal `?` placeholders with bindings that were never substituted (`ON … AND ? = ?`, silently returning 0 rows). `where()`/`orWhere()` (new, symmetric with `on()`/`orOn()`) now compare a column against a bound value; `JoinClause::compileWithBindings()` assigns unique named placeholders (`:join_N`) and `SqlCompiler::compileJoinsWithBindings()` (new; `compileJoins()` delegates to it) threads them into the select/count/aggregate queries ahead of the WHERE bindings. `where()` now accepts any value type (`mixed`), not just strings.
+- `Blueprint::foreignId()` compiled to `VARCHAR(36)` on MySQL/PostgreSQL and `TEXT` on SQLite, so a foreign key against `id()` failed on MySQL with error 3780 (incompatible columns). It now compiles to `BIGINT UNSIGNED` (MySQL), `BIGINT` (PostgreSQL), `INTEGER` (SQLite), matching `id()` on each driver.
+- `QueryBuilder::upsert($data, $update)` used `$update` as BOTH the SQLite/PostgreSQL `ON CONFLICT` target and the `SET` columns, so a value-changing upsert was impossible unless all updated columns were jointly unique. New optional third parameter `upsert($data, $update, $conflict = null)` separates the two; when omitted it defaults to `$update`, preserving the previous behaviour. MySQL ignores the third parameter (it resolves conflicts from its unique keys).
+- Relative `database` paths in the five `Db*` commands (`db:backup`, `db:check`, `db:health`, `db:optimize`, `db:stats`) were resolved against the current working directory instead of the project root; they now resolve against the project root (new shared `resolveDatabaseConfig()`).
+- `log:tail --follow` missed log traces created in the same second as the previous poll: the follow loop now tracks seen files by path + mtime + size + printed flag.
+- `MigrateStatusCommand` had a dead `catch (\PDOException)` — `Database::connection()` throws `DB\DatabaseConnectionException` (a RuntimeException) — widened to `\Throwable`.
+- `Container::resolve()` error message contained the literal uninterpolated `{self::MAX_RESOLVE_DEPTH}` placeholder; it now shows the real depth number (64).
+- `UploadedFile::mimeMatchesExtension()` ignored its `$allowedMimes` argument: a MIME/extension pair whose MIME was not in the allow-list now returns `false` (the `image/jpg` alias is now rejected when it is not in the allow-list, matching `isImage()`).
+
 ## v1.6.2 (2026-12-01)
 
 ### Fixed

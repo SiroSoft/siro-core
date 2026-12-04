@@ -112,7 +112,7 @@ use Siro\Core\Commands\AiTestConnectionCommand;
 
 final class Console
 {
-    public const VERSION = '1.6.2';
+    public const VERSION = '1.6.3';
 
     /** @var array<string, array{handler: class-string, desc: string, usage: string}> */
     private static array $appCommands = [];
