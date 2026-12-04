@@ -1,43 +1,47 @@
 # Code Coverage Baseline — siro-core
 
-## Tổng quan (đo lại 3 Dec 2026, P0-7)
+## Tổng quan (đo lại 4 Dec 2026, coverage round)
 
-> **Đo lại 3 Dec 2026 — các % dưới đây là số đo mới trên main hiện tại
-> (70b89a35 + P0-6/P0-8), thay thế baseline v0.40.0 (2026-08-20).**
-> Driver: pcov 1.0.12, PHP 8.4.28, VM chia sẻ (load ~4–17 trong lúc đo).
-> Lệnh đo: `TMPDIR=$HOME/tmp-p0b php -d memory_limit=2048M vendor/bin/phpunit --coverage-text --coverage-clover=coverage/clover.xml --no-progress < /dev/null`
-> (TMPDIR trỏ sang home disk vì `/tmp` tmpfs 512 MB đầy trong lần đo đầu
-> — lần 1 chết giữa suite, không ra `clover.xml`; xem ghi chú ở
-> `FIX-P0-LANE-B-O4-COVERAGE-BENCH.md` trong thư mục audit.)
+> **Đo lại 4 Dec 2026 — các % dưới đây là số đo mới trên main hiện tại
+> (27927e3, sau 4 PR của coverage round #125–#128), thay thế số đo 3 Dec 2026
+> (75.54% statements).**
+> Driver: pcov 1.0.12, PHP 8.4.28, VM chia sẻ.
+> Lệnh đo: `TMPDIR=$HOME/tmp-coverage php8.4 -d memory_limit=2048M vendor/bin/phpunit --coverage-text --coverage-clover=coverage/clover.xml --no-progress < /dev/null`
+> (TMPDIR trỏ sang home disk vì `/tmp` tmpfs 512 MB có thể đầy giữa suite;
+> xem ghi chú ở `FIX-P0-LANE-B-O4-COVERAGE-BENCH.md` trong thư mục audit.)
 >
-> Full suite (gate cuối 03/12/2026): **23.335 tests / 45.401 assertions**,
-> 0 failures, 12 warnings có sẵn, 128 skipped. Gate này chạy sau 2 fix
-> gate-unblocking (`LiveCommand` busy-port hang + `expires_in` 3599/3600).
-> Lần đo coverage (pcov, 9:47) báo 45.310 assertions; tổng assertions dao
+> Full suite (lần đo coverage 04/12/2026, trùng số gate cuối): **24.158 tests / 48.298 assertions**,
+> 0 failures, 12 warnings có sẵn, 90 skipped. Tổng assertions dao
 > động ±~50 giữa các lần chạy do số lần lặp phụ thuộc thời gian trong vài
 > test (poll loops) và tốc độ chạy khác nhau (pcov vs không pcov) — số test
-> 23.335 ổn định qua mọi lần chạy. 1 failure trong lần đo coverage
-> (`OAuth2E2eTest::testClientCredentialsFlowEndToEnd`, `3599` vs `3600` —
-> biên giây khi đo thời gian hết hạn token dưới load); chạy lại riêng test
-> đó lần đầu: OK (1 test, 7 assertions) — flake do load, không phải lỗi code
-> (đã fix bằng tolerance 3599–3600 trong gate cuối).
+> 24.158 ổn định qua mọi lần chạy (gate cuối PR #128: 24.158 / 48.298).
+> Không có failure trong lần đo này (flake `expires_in` 3599/3600 đã fix
+> bằng tolerance trong gate P0).
+>
+> Số đo 3 Dec 2026 (P0-7) để đối chiếu: statements 75.54% (21.404/28.336),
+> methods 63.49% (1.471/2.317), classes 17.92% (45/251), lines 75.53%.
 
-| Metric | Giá trị (3 Dec 2026) | Baseline v0.40.0 (20 Aug 2026) |
-|--------|---------|---------|
-| **Statements** | **75.54%** (21,404 / 28,336) | 80.00% (14,294 / 17,867) |
-| **Methods** | **63.49%** (1,471 / 2,317) | ~75% (ước, không đếm chính xác) |
-| **Classes** | **17.92%** (45 / 251) | ~70% (ước, không đếm chính xác) |
-| **Lines** | **75.53%** (21,404 / 28,336) | — |
+| Metric | Giá trị (4 Dec 2026) | 3 Dec 2026 (P0-7) | Baseline v0.40.0 (20 Aug 2026) |
+|--------|---------|---------|---------|
+| **Statements** | **83.91%** (23,934 / 28,524) | 75.54% (21,404 / 28,336) | 80.00% (14,294 / 17,867) |
+| **Methods** | **76.23%** (1,771 / 2,323) | 63.49% (1,471 / 2,317) | ~75% (ước, không đếm chính xác) |
+| **Classes** | **35.45%** (89 / 251) | 17.92% (45 / 251) | ~70% (ước, không đếm chính xác) |
+| **Lines** | **83.90%** (23,934 / 28,524) | 75.53% (21,404 / 28,336) | — |
 
 > Statements ≈ lines ở đây vì clover đếm statements theo dòng thực thi.
-> Classes 17.92% đếm class có ≥1 method được cover (báo cáo text của
+> Classes 35.45% đếm class có ≥1 method được cover (báo cáo text của
 > PHPUnit); clover ghi `coveredclasses=0` vì nó chỉ đếm class được cover
 > 100%. Phạm vi đo: toàn bộ source theo `phpunit.xml` (`<source>` include
 > `.`, trừ `tests/`, `vendor/`, `scripts/`, `coverage/`) — gồm cả `tools/`,
 > vốn không được test trực tiếp, nên classes/methods thấp hơn statements.
+> `tools/soak/` (1.386 dòng), `tools/release/` (90) và `tools/diagnostics/`
+> (49) vẫn 0% — là script chạy tay, không phải code library; dù tính cả
+> chúng trong mẫu số, statements vẫn đạt 83.91%.
 > Ngưỡng CI (`.github/workflows/test.yml`, job coverage): statements ≥71% —
-> **75.54% đạt**. Statements giảm 4,46 điểm so với baseline v0.40.0 trong
-> khi codebase tăng ~65% số dòng — test mới chưa bắt kịp tốc độ tăng code.
+> **83.91% đạt**. Statements tăng 8,37 điểm so với 3 Dec 2026 (+2.412
+> statements được cover, mẫu số chỉ +188) nhờ 823 test hành vi mới
+> (PR #125–#128); không loại file khỏi config, không test rỗng assertion,
+> không xóa code để thu nhỏ mẫu số.
 
 ## Thay đổi từ baseline (v0.40.0 → v1.5.2)
 
@@ -57,24 +61,30 @@ Số test mới thêm từ sau baseline (lấy từ CHANGELOG, không phải s�
 ## Tiến độ cải thiện
 
 > Bảng dưới là từ baseline v0.40.0, giữ nguyên để đối chiếu — và cột mới là
-> số đo lại 3 Dec 2026 (từ `coverage/clover.xml` của lần đo P0-7).
+> số đo lại 4 Dec 2026 (từ `coverage/clover.xml` của lần đo coverage round;
+> cột 3 Dec 2026 giữ lại để thấy tiến độ).
 
-| Class | Trước (v0.40.0) | Sau (v0.40.0) | Đo lại 3 Dec 2026 (lines) | Test mới |
-|-------|-------|-------|-------|----------|
-| `Response` | 21.77% lines | **56.05%** | **70.72%** (244/345) | ResponseApiTest |
-| `Queue` | 3.78% | **20.64%** | **65.70%** (316/481) | QueueDatabaseTest |
-| `Storage` | 11.31% | **40.64%** | **88.54%** (286/323) | StorageDiskTest |
-| `Model` | 32.43% | **61.56%** | **81.60%** (306/375) | ModelDatabaseTest |
-| `Schema` | 25.61% | **74.12%** | **62.18%** (74/119) | SchemaDatabaseTest |
-| `Cache` | (chưa đo) | **78.95%** | **100%** (19/19) | CacheExtendedTest |
-| `Mail` | (chưa đo) | **35.96%** | **94.59%** (105/111) | MailTest |
-| `Session` | 57.53% | **69.35%** | **73.93%** (156/211) | SessionFlashTest |
-| `QueryBuilder` | 17.84% | **32.76%** | **91.36%** (719/787) | QueryBuilderExecuteTest |
-| `LogReplayCommand` | 2.33% | **19.25%** | **80.51%** (814/1011) | LogReplayTest |
-| `Blueprint` | 0% | **94.2%** | **88.82%** (270/304) | BlueprintMutationTest |
-| `Column` | 0% | **100%** | **100%** (21/21) | ColumnMutationTest |
-| `JoinClause` | 0% | **100%** | **100%** (32/32) | JoinClauseMutationTest |
-| `ForeignKey` | 0% | **100%** | **100%** (9/9) | ForeignKeyMutationTest |
+| Class | Trước (v0.40.0) | Sau (v0.40.0) | Đo lại 3 Dec 2026 (lines) | Đo lại 4 Dec 2026 (lines) | Test mới |
+|-------|-------|-------|-------|-------|----------|
+| `Response` | 21.77% lines | **56.05%** | **70.72%** (244/345) | **73.25%** (282/385) | ResponseApiTest |
+| `Queue` | 3.78% | **20.64%** | **65.70%** (316/481) | **86.86%** (443/510) | QueueDatabaseTest |
+| `Storage` | 11.31% | **40.64%** | **88.54%** (286/323) | **89.61%** (319/356) | StorageDiskTest |
+| `Model` | 32.43% | **61.56%** | **81.60%** (306/375) | **83.56%** (366/438) | ModelDatabaseTest |
+| `Schema` | 25.61% | **74.12%** | **62.18%** (74/119) | **60.74%** (99/163) | SchemaDatabaseTest |
+| `Cache` | (chưa đo) | **78.95%** | **100%** (19/19) | **100%** (32/32) | CacheExtendedTest |
+| `Mail` | (chưa đo) | **35.96%** | **94.59%** (105/111) | **95.56%** (129/135) | MailTest |
+| `Session` | 57.53% | **69.35%** | **73.93%** (156/211) | **95.85%** (231/241) | SessionFlashTest |
+| `QueryBuilder` | 17.84% | **32.76%** | **91.36%** (719/787) | **98.08%** (869/886) | QueryBuilderExecuteTest |
+| `LogReplayCommand` | 2.33% | **19.25%** | **80.51%** (814/1011) | **80.89%** (838/1036) | LogReplayTest |
+| `Blueprint` | 0% | **94.2%** | **88.82%** (270/304) | **98.02%** (346/353) | BlueprintMutationTest |
+| `Column` | 0% | **100%** | **100%** (21/21) | **100%** (28/28) | ColumnMutationTest |
+| `JoinClause` | 0% | **100%** | **100%** (32/32) | **100%** (37/37) | JoinClauseMutationTest |
+| `ForeignKey` | 0% | **100%** | **100%** (9/9) | **100%** (14/14) | ForeignKeyMutationTest |
+
+> `Schema` giảm % dù số dòng cover tăng 74 → 99: mẫu số tăng 119 → 163 vì
+> fix `renameColumn()` trên MySQL thêm helper `mysqlColumnDefinition()`.
+> `Cache` 19/19 (3 Dec) → 32/32 (4 Dec): cùng file `Cache.php`, mẫu số tăng
+> do code mới. Các class khác đo theo file cùng tên ở cả hai lần đo.
 
 ## Mutation Testing
 
@@ -122,4 +132,4 @@ php vendor/bin/infection --min-msi=80 --threads=4
 - [x] `Cache` ≥ 50% lines (baseline 78.95%; đo lại 100%)
 - [x] `Session` ≥ 50% lines (baseline 69.35%; đo lại 73.93%)
 - [x] `QueryBuilder` ≥ 50% lines (baseline 32.76% — chưa đạt lúc đó; đo lại 91.36%)
-- [ ] Tổng statements ≥ 80% (baseline 80.00%; **đo lại 3 Dec 2026: 75.54% — CHƯA ĐẠT**, giảm 4,46 điểm trong khi codebase tăng ~65% số dòng)
+- [x] Tổng statements ≥ 80% (baseline 80.00%; đo lại 3 Dec 2026: 75.54% — CHƯA ĐẠT; **đo lại 4 Dec 2026: 83.91% — ĐẠT** sau coverage round PR #125–#128)
