@@ -283,7 +283,11 @@ final class OAuth2E2eTest extends TestCase
         ]);
         $this->assertSame(200, $token['status'], $token['body']);
         $this->assertSame('Bearer', $token['json']['token_type'] ?? null);
-        $this->assertSame(3600, $token['json']['expires_in'] ?? null);
+        // `expires_in` is wall-clock derived (exp − now): a second boundary
+        // crossed between minting and asserting legitimately yields 3599
+        // under load, so tolerate ±1 s instead of the exact value.
+        $this->assertGreaterThanOrEqual(3599, $token['json']['expires_in'] ?? null);
+        $this->assertLessThanOrEqual(3600, $token['json']['expires_in'] ?? null);
         $this->assertArrayNotHasKey('refresh_token', $token['json'] ?? []);
         $accessToken = (string) ($token['json']['access_token'] ?? '');
         $this->assertNotSame('', $accessToken);
