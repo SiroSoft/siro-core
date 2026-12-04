@@ -99,12 +99,24 @@ final class LogTailCommand implements \Siro\Core\Commands\CommandInterface
             if (function_exists('pcntl_async_signals')) {
                 pcntl_async_signals(true);
             }
-            $lastSeen = 0;
+            // Track every file the initial scan saw (path => mtime, size,
+            // whether it was already printed). A fresh trace is any file
+            // NOT in this set — its mtime is irrelevant. The old code
+            // compared mtimes against the newest file seen at startup,
+            // and mtime granularity is 1s, so a trace created in the
+            // same second as the newest startup file was silently
+            // missed. Widening the check to `>=` is not a fix: it would
+            // re-print the newest startup file on every poll.
+            /** @var array<string, array{mtime: int, size: int, printed: bool}> $seen */
+            $seen = [];
             foreach ($files as $file) {
                 $mtime = filemtime($file);
-                if ($mtime !== false && $mtime > $lastSeen) {
-                    $lastSeen = $mtime;
-                }
+                $size = filesize($file);
+                $seen[$file] = [
+                    'mtime' => $mtime === false ? 0 : $mtime,
+                    'size' => $size === false ? 0 : $size,
+                    'printed' => true,
+                ];
             }
             // @phpstan-ignore-next-line while.alwaysTrue
             while (true) {
@@ -112,16 +124,38 @@ final class LogTailCommand implements \Siro\Core\Commands\CommandInterface
                     pcntl_signal_dispatch();
                 }
                 $newFiles = $this->findRecentTraceFiles($tracesDir, 10000);
+                // Drop entries for files deleted since the last poll, so
+                // a later file reusing the same path is treated as new.
+                $seen = array_intersect_key($seen, array_flip($newFiles));
                 $fresh = [];
                 foreach ($newFiles as $file) {
                     $mtime = filemtime($file);
-                    if ($mtime !== false && $mtime > $lastSeen) {
+                    $size = filesize($file);
+                    $mtime = $mtime === false ? 0 : $mtime;
+                    $size = $size === false ? 0 : $size;
+                    $prev = $seen[$file] ?? null;
+                    if ($prev === null) {
                         $fresh[$file] = $mtime;
+                        $seen[$file] = ['mtime' => $mtime, 'size' => $size, 'printed' => false];
+                    } elseif ($prev['mtime'] !== $mtime || $prev['size'] !== $size) {
+                        if ($prev['printed']) {
+                            // Already printed; the file changed underneath
+                            // us (e.g. rewritten). Record the new state
+                            // but never print it twice.
+                            $seen[$file] = ['mtime' => $mtime, 'size' => $size, 'printed' => true];
+                        } else {
+                            // Seen but never printed (malformed or
+                            // filtered out on the first read) and changed
+                            // since — give it another chance.
+                            $fresh[$file] = $mtime;
+                            $seen[$file] = ['mtime' => $mtime, 'size' => $size, 'printed' => false];
+                        }
                     }
                 }
                 if ($fresh !== []) {
                     asort($fresh);
                     foreach (array_keys($fresh) as $file) {
+                        $printedNow = false;
                         $data = json_decode((string) file_get_contents($file), true);
                         if (is_array($data)) {
                             /** @var array<string, mixed> $data */
@@ -132,12 +166,16 @@ final class LogTailCommand implements \Siro\Core\Commands\CommandInterface
                             );
                             if ($this->matchesType($data, $type)) {
                                 $this->printTraceLine($data);
+                                $printedNow = true;
                             }
                         }
                         $mtime = filemtime($file);
-                        if ($mtime !== false && $mtime > $lastSeen) {
-                            $lastSeen = $mtime;
-                        }
+                        $size = filesize($file);
+                        $seen[$file] = [
+                            'mtime' => $mtime === false ? 0 : $mtime,
+                            'size' => $size === false ? 0 : $size,
+                            'printed' => ($seen[$file]['printed'] ?? false) || $printedNow,
+                        ];
                     }
                 }
                 usleep(250000);
