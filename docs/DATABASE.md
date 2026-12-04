@@ -397,7 +397,7 @@ php siro migrate:fresh --seed       # Drop + migrate + seed
 |---|---|
 | `$table->id()` | Auto-increment BIGINT primary key |
 | `$table->increments('id')` | Auto-increment INT primary key |
-| `$table->foreignId('user_id')` | Create string(36) column, use with `constrained()` |
+| `$table->foreignId('user_id')` | Unsigned BIGINT foreign key matching `id()` (BIGINT on PostgreSQL, INTEGER on SQLite) |
 | `$table->string('name', 100)` | VARCHAR column |
 | `$table->text('body')` | TEXT column |
 | `$table->integer('count')` | INT column |
