@@ -230,6 +230,14 @@ final class Audit3CliFixTest extends TestCase
 
     private function restoreEnv(): void
     {
+        // saveEnv() is only called by the C2 resolver tests; the other
+        // tests in this file never save, so there is nothing to restore —
+        // and blindly "restoring" an empty snapshot would clear
+        // PATH/HOME/COMPOSER from the environment for the rest of the
+        // process (tearDown runs after every test).
+        if ($this->savedEnv === []) {
+            return;
+        }
         foreach (['PATH' => 'PATH', 'HOME' => 'HOME', 'COMPOSER' => 'COMPOSER'] as $key => $name) {
             $value = $this->savedEnv[$key] ?? false;
             if ($value === false) {

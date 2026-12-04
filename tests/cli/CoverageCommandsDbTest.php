@@ -494,7 +494,17 @@ final class CoverageCommandsDbTest extends TestCase
         try {
             [$code, $out] = $this->runCmd(new DbBackupCommand($this->tempDir), []);
         } finally {
-            putenv('PATH=' . $oldPath);
+            // getenv() returns false when PATH is absent from the
+            // environment (an earlier test may have cleared it). Concatenating
+            // false would set PATH to the empty string, which — unlike an
+            // unset PATH, where sh falls back to its compiled-in default —
+            // breaks every later subprocess lookup ('php: not found').
+            // Restore the absence instead.
+            if ($oldPath === false) {
+                putenv('PATH');
+            } else {
+                putenv('PATH=' . $oldPath);
+            }
         }
         $this->assertSame(0, $code);
         $this->assertStringContainsString('Backup created', $out);
