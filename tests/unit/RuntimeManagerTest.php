@@ -17,9 +17,17 @@ final class RuntimeManagerTest extends TestCase
     private string $runtimeDir;
     private string $binDir;
 
+    /** @var string|false */
+    private string|false $origHome = false;
+
+    /** @var string|false */
+    private string|false $origUserProfile = false;
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->origHome = getenv('HOME');
+        $this->origUserProfile = getenv('USERPROFILE');
         $this->home = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'siro_rt_' . uniqid('', true);
         $this->runtimeDir = $this->home . DIRECTORY_SEPARATOR . '.siro' . DIRECTORY_SEPARATOR . 'runtime';
         $this->binDir = $this->home . DIRECTORY_SEPARATOR . '.siro' . DIRECTORY_SEPARATOR . 'bin';
@@ -31,8 +39,20 @@ final class RuntimeManagerTest extends TestCase
 
     protected function tearDown(): void
     {
-        putenv('HOME');
-        putenv('USERPROFILE');
+        // Restore (not clear): clearing HOME/USERPROFILE here used to
+        // leak into every later test in the process — a test relying on
+        // the ambient HOME (e.g. RuntimeCommand's list) would then read
+        // a different home than the code under test.
+        if ($this->origHome === false) {
+            putenv('HOME');
+        } else {
+            putenv('HOME=' . $this->origHome);
+        }
+        if ($this->origUserProfile === false) {
+            putenv('USERPROFILE');
+        } else {
+            putenv('USERPROFILE=' . $this->origUserProfile);
+        }
         if (is_dir($this->home)) {
             $this->rmDir($this->home);
         }

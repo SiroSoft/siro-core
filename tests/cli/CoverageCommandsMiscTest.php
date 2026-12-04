@@ -784,9 +784,18 @@ PHP);
 
     public function testRuntimeWithFakeInstalledRuntimes(): void
     {
-        $home = (string) getenv('HOME');
+        // Hermetic: use a scratch HOME, never the ambient one. An earlier
+        // test file (RuntimeManagerTest::tearDown) clears HOME/USERPROFILE
+        // without restoring, so in the full suite getenv('HOME') is false
+        // while RuntimeManager falls back to sys_get_temp_dir() — the test
+        // would create fakes in one place and list them in another.
+        $origHome = getenv('HOME');
+        $origProfile = getenv('USERPROFILE');
+        $home = sys_get_temp_dir() . '/siro_cov_a_rt_' . bin2hex(random_bytes(4));
         $runtimeDir = $home . '/.siro/runtime';
         $binDir = $home . '/.siro/bin';
+        putenv('HOME=' . $home);
+        putenv('USERPROFILE=' . $home);
         if (is_dir($runtimeDir)) {
             $this->markTestSkipped('~/.siro/runtime already exists; refusing to clobber real runtimes.');
         }
@@ -844,6 +853,17 @@ PHP);
             if (!$binExisted) {
                 $this->rrmdir($binDir);
             }
+            if ($origHome === false) {
+                putenv('HOME');
+            } else {
+                putenv('HOME=' . $origHome);
+            }
+            if ($origProfile === false) {
+                putenv('USERPROFILE');
+            } else {
+                putenv('USERPROFILE=' . $origProfile);
+            }
+            $this->rrmdir($home);
         }
         $this->assertDirectoryDoesNotExist($runtimeDir);
         if (!$binExisted) {
