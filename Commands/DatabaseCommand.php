@@ -104,10 +104,16 @@ final class DatabaseCommand implements CommandInterface
         $envPath = $this->projectPath('.env');
         if (!is_file($envPath)) {
             $this->write('No .env file found. Creating one...');
-            copy($envPath . '.example', $envPath);
+            // Only copy when an example exists: an unconditional copy()
+            // of a missing .env.example raised a PHP warning and the
+            // follow-up file_get_contents() raised another, even though
+            // the command already handles the missing file below.
+            if (is_file($envPath . '.example')) {
+                copy($envPath . '.example', $envPath);
+            }
         }
 
-        $env = file_get_contents($envPath);
+        $env = is_file($envPath) ? file_get_contents($envPath) : false;
         if ($env === false) {
             $this->error('Failed to read .env');
             return 1;
@@ -147,10 +153,13 @@ final class DatabaseCommand implements CommandInterface
         $envPath = $this->projectPath('.env');
         if (!is_file($envPath)) {
             $this->write('No .env file found. Creating one...');
-            copy($envPath . '.example', $envPath);
+            // See initMySQLOfficial(): only copy when an example exists.
+            if (is_file($envPath . '.example')) {
+                copy($envPath . '.example', $envPath);
+            }
         }
 
-        $env = file_get_contents($envPath);
+        $env = is_file($envPath) ? file_get_contents($envPath) : false;
         if ($env === false) {
             $this->error('Failed to read .env');
             return 1;

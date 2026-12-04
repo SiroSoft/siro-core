@@ -66,7 +66,12 @@ final class MigrateFreshCommand implements \Siro\Core\Commands\CommandInterface
 
         try {
             $pdo = Database::connection();
-        } catch (\PDOException $e) {
+        } catch (\Throwable $e) {
+            // Database::connection() wraps PDO failures in
+            // DB\DatabaseConnectionException (a RuntimeException, NOT a
+            // PDOException), so catching only PDOException let a refused
+            // connection escape as an uncaught exception instead of the
+            // friendly error + exit 1 below.
             fwrite(STDERR, "Error: Cannot connect to database\n");
             fwrite(STDERR, "Details: " . $e->getMessage() . "\n");
             fwrite(STDERR, "\nPlease check:\n");
