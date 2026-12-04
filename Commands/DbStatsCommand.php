@@ -31,7 +31,7 @@ final class DbStatsCommand implements \Siro\Core\Commands\CommandInterface
             return 1;
         }
 
-        Database::configure($config);
+        Database::configure($this->resolveDatabaseConfig($config));
         try {
             $pdo = Database::connection();
         } catch (\Throwable $e) {
@@ -174,6 +174,47 @@ final class DbStatsCommand implements \Siro\Core\Commands\CommandInterface
         }
         /** @var array<string, mixed> $config */
         return $config;
+    }
+
+    /**
+     * Rewrite a relative SQLite `database` path to an absolute one
+     * against the project root before the config reaches
+     * Database::configure(). Without this, PDO resolves the relative
+     * path against the process CWD, so a skeleton app run from another
+     * directory silently connects to a different database. MySQL/
+     * MariaDB configs (database is a name, not a path) and ':memory:'
+     * pass through unchanged.
+     *
+     * @param array<string, mixed> $config
+     * @return array<string, mixed>
+     */
+    private function resolveDatabaseConfig(array $config): array
+    {
+        $driver = is_string($config['driver'] ?? null) ? $config['driver'] : '';
+        if ($driver !== 'sqlite' && $driver !== 'siro_lite') {
+            return $config;
+        }
+        $resolved = $this->resolveDbPath($config);
+        if ($resolved !== null) {
+            $config['database'] = $resolved;
+        }
+        return $config;
+    }
+
+    /** @param array<string, mixed> $config */
+    private function resolveDbPath(array $config): ?string
+    {
+        $database = is_string($config['database'] ?? null) ? $config['database'] : '';
+        if ($database === '' || $database === ':memory:') {
+            return null;
+        }
+        if (DIRECTORY_SEPARATOR === '/' && str_starts_with($database, '/')) {
+            return $database;
+        }
+        if (DIRECTORY_SEPARATOR === '\\' && preg_match('/^[A-Z]:\\\\/i', $database)) {
+            return $database;
+        }
+        return rtrim($this->basePath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . ltrim($database, './');
     }
 
     private function runMysql(PDO $pdo): int
