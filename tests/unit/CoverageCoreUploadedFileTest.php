@@ -231,14 +231,26 @@ final class CoverageCoreUploadedFileTest extends TestCase
         $match = self::mimeMatches(...);
         $this->assertTrue($match(['name' => 'a.png', 'type' => 'image/png']));
         $this->assertTrue($match(['name' => 'a.jpg', 'type' => 'image/jpeg']));
-        $this->assertTrue($match(['name' => 'a.jpeg', 'type' => 'image/jpg']));
+        // 'image/jpg' is a MIME_MAP alias for jpeg, but it is not in the
+        // caller's allow-list, so the allow-list check rejects it — the same
+        // strictness isImage() itself applies downstream.
+        $this->assertFalse($match(['name' => 'a.jpeg', 'type' => 'image/jpg']));
         $this->assertFalse($match(['name' => 'a.png', 'type' => 'image/jpeg']));
         $this->assertFalse($match(['name' => 'a.unknown', 'type' => 'image/png']));
         $this->assertFalse($match(['name' => 'a', 'type' => 'image/png']));
         $this->assertFalse($match(['name' => 'a.pdf', 'type' => 'image/png']));
-        // NOTE: the $allowedMimes argument is not consulted — the method
-        // only checks extension<->MIME consistency, so a matching pair
-        // returns true even for a non-image extension.
-        $this->assertTrue($match(['name' => 'a.pdf', 'type' => 'application/pdf']));
+        // The $allowedMimes argument IS consulted: a consistent pair whose
+        // MIME is not in the allow-list must return false.
+        $this->assertFalse($match(['name' => 'a.pdf', 'type' => 'application/pdf']));
+    }
+
+    public function testMimeMatchesExtensionHonoursAllowList(): void
+    {
+        $pdf = self::invokePrivate(
+            new UploadedFile(['name' => 'a.pdf', 'type' => 'application/pdf']),
+            'mimeMatchesExtension',
+            ['application/pdf']
+        );
+        $this->assertTrue($pdf);
     }
 }

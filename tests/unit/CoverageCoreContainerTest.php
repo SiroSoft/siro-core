@@ -277,10 +277,9 @@ final class CoverageCoreContainerTest extends TestCase
         }
         eval('namespace Siro\\Core\\Tests\\CoverageCore; ' . $code);
         $this->expectException(\RuntimeException::class);
-        // NOTE: the framework message literally contains the uninterpolated
-        // '{self::MAX_RESOLVE_DEPTH}' placeholder (class constants are not
-        // interpolated inside double-quoted strings) — asserted as-is.
-        $this->expectExceptionMessage('Maximum resolution depth ({self::MAX_RESOLVE_DEPTH}) exceeded');
+        // The message must show the real depth number (64), not the
+        // uninterpolated '{self::MAX_RESOLVE_DEPTH}' placeholder.
+        $this->expectExceptionMessage('Maximum resolution depth (64) exceeded');
         $this->c->make('Siro\\Core\\Tests\\CoverageCore\\CovLaneBChain0');
     }
 
