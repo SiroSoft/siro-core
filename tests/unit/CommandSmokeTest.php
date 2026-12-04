@@ -197,6 +197,122 @@ final class CommandSmokeTest extends TestCase
         }
     }
 
+    public function testKeyGenerateFirstRunOnFreshAppFromExample(): void
+    {
+        // #136: fresh app — no .env, only .env.example (APP_ENV=local
+        // with an inline comment, placeholder JWT_SECRET with an inline
+        // comment), and the process env has neither APP_ENV nor
+        // JWT_SECRET (bootstrap ran before .env existed). The first
+        // documented run must generate, not refuse as "production".
+        unlink($this->basePath . DIRECTORY_SEPARATOR . '.env');
+        file_put_contents(
+            $this->basePath . DIRECTORY_SEPARATOR . '.env.example',
+            "APP_ENV=local   # Environment: local, staging, production\n"
+            . "JWT_SECRET=change-this-to-a-32-char-random-string   # generate with key:generate\n"
+        );
+        putenv('APP_ENV');
+        unset($_ENV['APP_ENV']);
+        putenv('JWT_SECRET');
+        unset($_ENV['JWT_SECRET']);
+        try {
+            $cmd = new KeyGenerateCommand($this->basePath);
+            $this->assertSame(0, $cmd->run([]));
+            $content = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
+            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}$/m', $content);
+            $this->assertStringNotContainsString('change-this-to-a-32-char-random-string', $content);
+        } finally {
+            $_ENV['APP_ENV'] = 'testing';
+            putenv('APP_ENV=testing');
+            $_ENV['JWT_SECRET'] = 'placeholder_jwt_secret_for_tests_only_0000';
+            putenv('JWT_SECRET=placeholder_jwt_secret_for_tests_only_0000');
+        }
+    }
+
+    public function testKeyGenerateFirstRunInProductionWithPlaceholder(): void
+    {
+        // #136: even APP_ENV=production generates when the only secret
+        // present is the shipped example placeholder — there is no real
+        // key (and no signed token) to protect yet.
+        file_put_contents(
+            $this->basePath . DIRECTORY_SEPARATOR . '.env',
+            "APP_ENV=production\n"
+            . "JWT_SECRET=change-this-to-a-32-char-random-string   # example\n"
+        );
+        putenv('APP_ENV');
+        unset($_ENV['APP_ENV']);
+        putenv('JWT_SECRET');
+        unset($_ENV['JWT_SECRET']);
+        try {
+            $cmd = new KeyGenerateCommand($this->basePath);
+            $this->assertSame(0, $cmd->run([]));
+            $content = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
+            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}$/m', $content);
+        } finally {
+            $_ENV['APP_ENV'] = 'testing';
+            putenv('APP_ENV=testing');
+            $_ENV['JWT_SECRET'] = 'placeholder_jwt_secret_for_tests_only_0000';
+            putenv('JWT_SECRET=placeholder_jwt_secret_for_tests_only_0000');
+        }
+    }
+
+    public function testKeyGenerateRefusesRotatingRealSecretInProductionFromFile(): void
+    {
+        // A real secret in a production .env is still protected when
+        // the process env defines nothing (APP_ENV read from the file).
+        $real = str_repeat('a1', 32);
+        file_put_contents(
+            $this->basePath . DIRECTORY_SEPARATOR . '.env',
+            "APP_ENV=production   # live\nJWT_SECRET=" . $real . "\n"
+        );
+        putenv('APP_ENV');
+        unset($_ENV['APP_ENV']);
+        putenv('JWT_SECRET');
+        unset($_ENV['JWT_SECRET']);
+        try {
+            $cmd = new KeyGenerateCommand($this->basePath);
+            $this->assertSame(1, $cmd->run([]));
+            $content = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
+            $this->assertStringContainsString('JWT_SECRET=' . $real, $content);
+        } finally {
+            $_ENV['APP_ENV'] = 'testing';
+            putenv('APP_ENV=testing');
+            $_ENV['JWT_SECRET'] = 'placeholder_jwt_secret_for_tests_only_0000';
+            putenv('JWT_SECRET=placeholder_jwt_secret_for_tests_only_0000');
+        }
+    }
+
+    public function testKeyGenerateExampleSecretInProcessEnvIsNotAKey(): void
+    {
+        // #136: the bootstrap may have loaded the copied example secret
+        // into the process env. Even a hex-looking example value (no
+        // placeholder word) must not count as an existing key.
+        $exampleSecret = str_repeat('b2', 32);
+        file_put_contents(
+            $this->basePath . DIRECTORY_SEPARATOR . '.env.example',
+            "APP_ENV=local\nJWT_SECRET=" . $exampleSecret . "   # example\n"
+        );
+        file_put_contents(
+            $this->basePath . DIRECTORY_SEPARATOR . '.env',
+            "APP_ENV=local\nJWT_SECRET=" . $exampleSecret . "   # example\n"
+        );
+        $_ENV['APP_ENV'] = 'local';
+        putenv('APP_ENV=local');
+        $_ENV['JWT_SECRET'] = $exampleSecret;
+        putenv('JWT_SECRET=' . $exampleSecret);
+        try {
+            $cmd = new KeyGenerateCommand($this->basePath);
+            $this->assertSame(0, $cmd->run([]));
+            $content = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
+            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}$/m', $content);
+            $this->assertStringNotContainsString($exampleSecret, $content);
+        } finally {
+            $_ENV['APP_ENV'] = 'testing';
+            putenv('APP_ENV=testing');
+            $_ENV['JWT_SECRET'] = 'placeholder_jwt_secret_for_tests_only_0000';
+            putenv('JWT_SECRET=placeholder_jwt_secret_for_tests_only_0000');
+        }
+    }
+
     public function testUpDownCommands(): void
     {
         $down = new DownCommand($this->basePath);

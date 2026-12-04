@@ -90,6 +90,22 @@ final class MakeCrudCommand implements \Siro\Core\Commands\CommandInterface
         $serviceName = str_replace('Resource', 'Service', $resourceClass);
         $repoName = str_replace('Resource', 'Repository', $resourceClass);
 
+        // #135: never shadow an existing resource. When routes/api.php
+        // already serves this resource with hand-written routes (the
+        // skeleton ships `products` that way), injecting a second route
+        // set silently replaced the originals: GET became public and
+        // POST with an admin token 403'd. Refuse before generating
+        // anything — including with --force, which only overwrites
+        // files/routes this generator itself created (marker present).
+        if ($this->hasHandWrittenRoutes($resourceLower, $table)) {
+            $this->error(
+                'Resource "' . $resourceLower . '" already has routes in routes/api.php. ' .
+                'Refusing to generate a duplicate CRUD that would shadow them.'
+            );
+            $this->write('  Pick a different resource name, or remove the existing routes first.');
+            return 1;
+        }
+
         $mode = $isSimple ? 'Simple' : 'Full';
         $this->write("Generating {$mode} CRUD for: {$resource}");
         $this->write('');
@@ -252,12 +268,15 @@ final class {$model} extends Model
 {
     protected string \$table = '{$table}';
 
+    /** @var array<int, string> */
     protected array \$hidden = [];
 
+    /** @var array<string, string> */
     protected array \$casts = [
         'id' => 'int',
     ];
 
+    /** @var array<int, string> */
     protected array \$fillable = [
         'name', 'email', 'phone', 'status',
         'description', 'category', 'sku', 'price',
@@ -279,6 +298,18 @@ PHP);
 
         if (!is_dir($dir)) {
             mkdir($dir, 0775, true);
+        }
+
+        // #135: a second create_{table}_table migration is never right —
+        // re-running make:crud (or running it on a shipped resource)
+        // used to stack duplicates that migrate then had to swallow.
+        $existing = glob($dir . DIRECTORY_SEPARATOR . '*_create_' . $table . '_table.php');
+        if (is_array($existing) && $existing !== []) {
+            $this->warn(
+                'Skipped: database/migrations/' . basename($existing[0]) .
+                ' already creates table "' . $table . '"; not generating a duplicate migration.'
+            );
+            return true;
         }
 
         $columns = $this->detectColumns($model);
@@ -593,17 +624,19 @@ final class {$serviceName}
     {
     }
 
+    /** @return array{data: array<int, {$model}>, meta: array{page: int, per_page: int, total: int, last_page: int}} */
     public function getAll(int \$page = 1, int \$perPage = 20): array
     {
         return {$model}::query()->orderBy('id', 'DESC')->paginate(\$perPage, \$page);
     }
 
-    public function getById(int \$id): mixed
+    public function getById(int \$id): ?{$model}
     {
         return {$model}::find(\$id);
     }
 
-    public function create(array \$data): mixed
+    /** @param array<string, mixed> \$data */
+    public function create(array \$data): {$model}
     {
         // P0-1: the model auto-manages created_at/updated_at itself.
         // Passing created_at explicitly used to trigger a fillable-discard
@@ -612,7 +645,8 @@ final class {$serviceName}
         return {$model}::create(\$data);
     }
 
-    public function update(int \$id, array \$data): mixed
+    /** @param array<string, mixed> \$data */
+    public function update(int \$id, array \$data): ?{$model}
     {
         \$item = {$model}::find(\$id);
         if (\$item === null) return null;
@@ -646,22 +680,25 @@ final class {$serviceName}
     {
     }
 
+    /** @return array{data: array<int, {$model}>, meta: array{page: int, per_page: int, total: int, last_page: int}} */
     public function getAll(int \$page = 1, int \$perPage = 20): array
     {
         return \$this->repo->findAll(\$page, \$perPage);
     }
 
-    public function getById(int \$id): mixed
+    public function getById(int \$id): ?{$model}
     {
         return \$this->repo->findById(\$id);
     }
 
-    public function create(array \$data): mixed
+    /** @param array<string, mixed> \$data */
+    public function create(array \$data): {$model}
     {
         return \$this->repo->store(\$data);
     }
 
-    public function update(int \$id, array \$data): mixed
+    /** @param array<string, mixed> \$data */
+    public function update(int \$id, array \$data): ?{$model}
     {
         return \$this->repo->update(\$id, \$data);
     }
@@ -700,23 +737,26 @@ use App\Models\\{$model};
 
 final class {$repoName}
 {
+    /** @return array{data: array<int, {$model}>, meta: array{page: int, per_page: int, total: int, last_page: int}} */
     public function findAll(int \$page = 1, int \$perPage = 20): array
     {
         return {$model}::query()->orderBy('id', 'DESC')->paginate(\$perPage, \$page);
     }
 
-    public function findById(int \$id): mixed
+    public function findById(int \$id): ?{$model}
     {
         return {$model}::find(\$id);
     }
 
-    public function store(array \$data): mixed
+    /** @param array<string, mixed> \$data */
+    public function store(array \$data): {$model}
     {
         // P0-1: see generateService() — never pass created_at explicitly.
         return {$model}::create(\$data);
     }
 
-    public function update(int \$id, array \$data): mixed
+    /** @param array<string, mixed> \$data */
+    public function update(int \$id, array \$data): ?{$model}
     {
         \$item = {$model}::find(\$id);
         if (\$item === null) return null;
@@ -762,6 +802,7 @@ use Siro\Core\Resource;
 
 final class {$class} extends Resource
 {
+    /** @return array<string, mixed> */
     public function toArray(): array
     {
         return [
@@ -938,12 +979,17 @@ PHP;
     private function generateTest(string $resource, string $model): bool
     {
         $className = $this->studly($resource) . 'Test';
-        $path = $this
-            ->basePath . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'Feature' . DIRECTORY_SEPARATOR .
-            $className . '.php';
+        // #135: the skeleton's phpunit.xml scans tests/feature
+        // (lowercase); writing to tests/Feature made the printed
+        // --testsuite=Feature command run 0 tests with exit 0 (false
+        // green) on case-sensitive filesystems. Write into the
+        // directory the project's own phpunit config scans.
+        $testDir = $this->resolveFeatureTestDir();
+        $path = $this->basePath . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $testDir)
+            . DIRECTORY_SEPARATOR . $className . '.php';
 
         if (is_file($path) && !$this->confirmOverwrite($this->basePath, $path)) {
-            return $this->recordSkip('tests/Feature/' . $className . '.php');
+            return $this->recordSkip($testDir . '/' . $className . '.php');
         }
 
         $dir = dirname($path);
@@ -1055,7 +1101,7 @@ final class {$className} extends TestCase
 }
 
 PHP);
-        $this->write('Generated: tests/Feature/' . $className . '.php');
+        $this->write('Generated: ' . $testDir . '/' . $className . '.php');
         $this->write('  Run: vendor/bin/phpunit --testsuite=Feature --filter=' . $className);
         return true;
     }
@@ -1189,5 +1235,75 @@ if (getenv('APP_ENV') === false && !array_key_exists('APP_ENV', $_ENV)) {
 
 PHP);
         $this->write('Generated: tests/bootstrap.php');
+    }
+
+    /**
+     * #135: true when routes/api.php already serves this resource with
+     * routes this generator did not write (no make:crud marker for the
+     * resource, any input case). Matches both explicit verb routes
+     * ('/products', '/products/{id}') and resource() registration, for
+     * the singular and plural spellings of the name.
+     */
+    private function hasHandWrittenRoutes(string $resourceLower, string $table): bool
+    {
+        $routeFile = $this->basePath . DIRECTORY_SEPARATOR . 'routes' . DIRECTORY_SEPARATOR . 'api.php';
+        if (!is_file($routeFile)) {
+            return false;
+        }
+        $content = (string) file_get_contents($routeFile);
+        $names = array_unique([$resourceLower, $table]);
+        foreach ($names as $name) {
+            if (preg_match('/make:crud\s+' . preg_quote($name, '/') . '\b/i', $content) === 1) {
+                return false;
+            }
+        }
+        foreach ($names as $name) {
+            $quoted = preg_quote($name, '/');
+            $patterns = [
+                '/->resource\s*\(\s*[\'"]\/?' . $quoted . '[\'"]/',
+                '/->(?:get|post|put|patch|delete|any)\s*\(\s*[\'"]\/' . $quoted . '(?:\/|\{|[\'"])/',
+            ];
+            foreach ($patterns as $pattern) {
+                if (preg_match($pattern, $content) === 1) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * #135: the feature-test directory the project's phpunit config
+     * actually scans. The skeleton ships tests/feature (lowercase);
+     * a bare project gets tests/Feature (and generatePhpunitConfig()
+     * then points the Feature suite at it).
+     */
+    private function resolveFeatureTestDir(): string
+    {
+        foreach (['phpunit.xml', 'phpunit.xml.dist'] as $config) {
+            $path = $this->basePath . DIRECTORY_SEPARATOR . $config;
+            if (!is_file($path)) {
+                continue;
+            }
+            $xml = (string) file_get_contents($path);
+            $hasLower = str_contains($xml, 'tests/feature');
+            $hasUpper = str_contains($xml, 'tests/Feature');
+            if ($hasLower && $hasUpper) {
+                // Both scanned: prefer the directory that already exists.
+                return is_dir($this->basePath . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'feature')
+                    ? 'tests/feature'
+                    : 'tests/Feature';
+            }
+            if ($hasLower) {
+                return 'tests/feature';
+            }
+            if ($hasUpper) {
+                return 'tests/Feature';
+            }
+        }
+        if (is_dir($this->basePath . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'feature')) {
+            return 'tests/feature';
+        }
+        return 'tests/Feature';
     }
 }

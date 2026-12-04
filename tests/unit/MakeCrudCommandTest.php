@@ -487,6 +487,106 @@ PHP
         $this->assertFileExists($this->basePath . '/tests/bootstrap.php');
     }
 
+    // ─── #135: duplicate resource / migration / test-dir ───
+
+    public function testRefusesWhenHandWrittenResourceRoutesExist(): void
+    {
+        // The skeleton ships products via $router->resource(...). The
+        // old generator injected duplicate routes that shadowed them
+        // (GET public, POST admin 403). It must refuse and write nothing.
+        $routes = "<?php\n\n\$router->group(['prefix' => 'api'], function (\$router) {\n"
+            . "    \$router->resource('products', \\App\\Controllers\\ProductController::class,"
+            . " ['auth', 'throttle:60,1']);\n});\n";
+        file_put_contents($this->basePath . '/routes/api.php', $routes);
+
+        [$exit, $output] = $this->runCmd(['products']);
+        $this->assertSame(1, $exit, $output);
+        $this->assertStringContainsString('already has routes', $output);
+        $this->assertSame($routes, (string) file_get_contents($this->basePath . '/routes/api.php'));
+        $this->assertFileDoesNotExist($this->basePath . '/app/Models/Product.php');
+        $migrations = glob($this->basePath . '/database/migrations/*_create_products_table.php');
+        $this->assertEmpty($migrations);
+
+        // Singular input hits the same shipped resource; --force does
+        // not override hand-written routes either.
+        [$exit2, $output2] = $this->runCmd(['Product', '--force']);
+        $this->assertSame(1, $exit2, $output2);
+        $this->assertSame($routes, (string) file_get_contents($this->basePath . '/routes/api.php'));
+    }
+
+    public function testRefusesWhenHandWrittenVerbRoutesExist(): void
+    {
+        $routes = "<?php\n\n\$router->group(['prefix' => 'api'], function (\$router) {\n"
+            . "    \$router->get('/gadgets', [\\App\\Controllers\\GadgetController::class, 'index']);\n});\n";
+        file_put_contents($this->basePath . '/routes/api.php', $routes);
+
+        [$exit, $output] = $this->runCmd(['Gadget']);
+        $this->assertSame(1, $exit, $output);
+        $this->assertStringContainsString('already has routes', $output);
+        $this->assertSame($routes, (string) file_get_contents($this->basePath . '/routes/api.php'));
+    }
+
+    public function testDoesNotGenerateDuplicateCreateTableMigration(): void
+    {
+        mkdir($this->basePath . '/database/migrations', 0777, true);
+        file_put_contents(
+            $this->basePath . '/database/migrations/20260101000000_create_widgets_table.php',
+            "<?php // existing\n"
+        );
+
+        [$exit, $output] = $this->runCmd(['Widget']);
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringContainsString('not generating a duplicate migration', $output);
+        $migrations = glob($this->basePath . '/database/migrations/*_create_widgets_table.php');
+        $this->assertCount(1, $migrations === false ? [] : $migrations);
+
+        // Re-running the generator must not stack migrations either.
+        [$exit2] = $this->runCmd(['Widget', '--force']);
+        $this->assertSame(0, $exit2);
+        $migrations = glob($this->basePath . '/database/migrations/*_create_widgets_table.php');
+        $this->assertCount(1, $migrations === false ? [] : $migrations);
+    }
+
+    public function testGeneratedTestLandsInPhpunitScannedDirectory(): void
+    {
+        // Skeleton phpunit.xml scans tests/feature (lowercase). The
+        // generated test must land there or the printed
+        // --testsuite=Feature command runs 0 tests (false green).
+        mkdir($this->basePath . '/tests/feature', 0777, true);
+        file_put_contents(
+            $this->basePath . '/phpunit.xml',
+            "<?xml version=\"1.0\"?>\n<phpunit bootstrap=\"tests/bootstrap.php\">"
+            . "<testsuites><testsuite name=\"Feature\">"
+            . "<directory suffix=\"Test.php\">tests/feature</directory>"
+            . "</testsuite></testsuites></phpunit>\n"
+        );
+
+        [$exit, $output] = $this->runCmd(['Widget']);
+        $this->assertSame(0, $exit, $output);
+        $this->assertFileExists($this->basePath . '/tests/feature/WidgetTest.php');
+        $this->assertFileDoesNotExist($this->basePath . '/tests/Feature/WidgetTest.php');
+        $this->assertStringContainsString('Generated: tests/feature/WidgetTest.php', $output);
+        $test = (string) file_get_contents($this->basePath . '/tests/feature/WidgetTest.php');
+        $this->assertStringContainsString("'/api/widget'", $test);
+    }
+
+    public function testGeneratedCodeCarriesPhpStanTypes(): void
+    {
+        [$exit, $output] = $this->runCmd(['Widget']);
+        $this->assertSame(0, $exit, $output);
+        $service = (string) file_get_contents($this->basePath . '/app/Services/WidgetService.php');
+        $this->assertStringContainsString('@return array{data: array<int, Widget>', $service);
+        $this->assertStringContainsString('@param array<string, mixed> $data', $service);
+        $this->assertStringContainsString('function create(array $data): Widget', $service);
+        $repo = (string) file_get_contents($this->basePath . '/app/Repositories/WidgetRepository.php');
+        $this->assertStringContainsString('@return array{data: array<int, Widget>', $repo);
+        $this->assertStringContainsString('@param array<string, mixed> $data', $repo);
+        $model = (string) file_get_contents($this->basePath . '/app/Models/Widget.php');
+        $this->assertStringContainsString('@var array<int, string>', $model);
+        $resource = (string) file_get_contents($this->basePath . '/app/Resources/WidgetResource.php');
+        $this->assertStringContainsString('@return array<string, mixed>', $resource);
+    }
+
     public function testPhpunitConfigNotOverwrittenWhenPresent(): void
     {
         $marker = '<!-- keep me -->';
