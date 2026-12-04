@@ -115,7 +115,7 @@ final class JoinClause
         foreach ($this->conditions as $i => $c) {
             $prefix = $i === 0 ? '' : ' ' . $c['boolean'] . ' ';
             $first = $this->compiler->quoteIdentifier($c['first']);
-            if (($c['kind'] ?? 'column') === 'value') {
+            if ($c['kind'] === 'value') {
                 $param = 'join_' . $index++;
                 $parts[] = $prefix . $first . ' ' . $c['operator'] . ' :' . $param;
                 $bindings[$param] = $c['bindings'][0] ?? null;
