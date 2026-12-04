@@ -347,7 +347,10 @@ final class EagerLoader
             foreach ($ownerRows as $row) {
                 $rowId = $row->getAttribute('id');
                 if (is_numeric($rowId) || is_string($rowId)) {
-                    $resolved[strval($rowId)] = $row;
+                    // Key by type AND id: two morph types can share an id,
+                    // and keying by id alone lets one type's owner leak into
+                    // another type's (or an unknown type's) relation.
+                    $resolved[$type . '|' . strval($rowId)] = $row;
                 }
             }
         }
@@ -355,8 +358,8 @@ final class EagerLoader
         foreach ($models as $m) {
             $type = $m->getAttribute($typeCol);
             $id = $m->getAttribute($idCol);
-            $key = is_scalar($id) ? (string) $id : '0';
-            $m->setRelation($relation, $resolved[$key] ?? null);
+            $key = is_string($type) && $type !== '' && is_scalar($id) ? $type . '|' . (string) $id : '';
+            $m->setRelation($relation, $key !== '' ? ($resolved[$key] ?? null) : null);
         }
     }
 

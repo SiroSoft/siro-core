@@ -238,6 +238,11 @@ final class ModelQueryBuilder extends QueryBuilder
                     'type' => 'raw',
                     'boolean' => $last['boolean'] === 'OR' ? 'OR' : 'AND',
                     'sql' => 'NOT (' . $last['sql'] . ')',
+                    // Keep the subquery bindings (e.g. the callback's
+                    // where values): dropping them leaves placeholders
+                    // unbound, which SQLite treats as NULL and makes the
+                    // negation match every row.
+                    'bindings' => $last['bindings'] ?? [],
                 ];
             }
         }
@@ -255,6 +260,7 @@ final class ModelQueryBuilder extends QueryBuilder
                     'type' => 'raw',
                     'boolean' => 'OR',
                     'sql' => 'NOT (' . $last['sql'] . ')',
+                    'bindings' => $last['bindings'] ?? [],
                 ];
             }
         }
@@ -397,8 +403,13 @@ final class ModelQueryBuilder extends QueryBuilder
             $callback($innerQb);
         }
 
-        $subSql = $innerQb->toSql();
+        // toCompiled(), not toSql(): the callback may add bound wheres
+        // (e.g. ->where('name', 'Ann')) and toSql() drops those bindings,
+        // leaving unbound placeholders that SQLite treats as NULL — the
+        // nested filter then never matches.
+        [$subSql, $subBindings] = $innerQb->toCompiled();
         $fullSql = 'EXISTS (' . $subSql . ')';
+        $fullBindings = $subBindings;
 
         for ($i = $segCount - 2; $i >= 0; $i--) {
             /** @var \Siro\Core\Model $relModel */
@@ -417,14 +428,18 @@ final class ModelQueryBuilder extends QueryBuilder
                 'type' => 'raw',
                 'boolean' => 'AND',
                 'sql' => $fullSql,
+                'bindings' => $fullBindings,
             ];
-            $fullSql = 'EXISTS (' . $outerQb->toSql() . ')';
+            [$outerSql, $outerBindings] = $outerQb->toCompiled();
+            $fullSql = 'EXISTS (' . $outerSql . ')';
+            $fullBindings = $outerBindings;
         }
 
         $this->wheres[] = [
             'type' => 'raw',
             'boolean' => $boolean === 'OR' ? 'OR' : 'AND',
             'sql' => $fullSql,
+            'bindings' => $fullBindings,
         ];
     }
 
@@ -508,9 +523,16 @@ final class ModelQueryBuilder extends QueryBuilder
             $relClass = $rel->getRelatedClass();
             $query = (new $relClass())->query();
             /** @var ModelQueryBuilder $query */
+            // Outer column is the RELATED model's key (e.g. roles.id), NOT
+            // the pivot's relatedKey (e.g. role_id) — the pivot column only
+            // appears inside the subquery's SELECT list. Using the
+            // relatedKey on the outer table produced `roles.role_id`, a
+            // column that does not exist.
+            $relatedModel = new $relClass();
             return [
-                "{$relTable}.{$rel->getRelatedKey()} IN (SELECT {$rel->getRelatedKey()} FROM {$rel->getPivotTable()} "
-                . "WHERE {$rel->getForeignKey()} = {$parentTable}.id)",
+                "{$relTable}.{$relatedModel->getKeyName()} IN (SELECT {$rel->getRelatedKey()} "
+                . "FROM {$rel->getPivotTable()} "
+                . "WHERE {$rel->getForeignKey()} = {$parentTable}.{$rel->getLocalKey()})",
                 $query,
             ];
         }
