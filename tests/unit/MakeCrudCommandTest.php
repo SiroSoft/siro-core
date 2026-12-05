@@ -437,7 +437,7 @@ PHP
         $this->assertStringContainsString('self::$authHeaders', $test);
         // TestResponse::json() takes no argument: the old json('data.id')
         // returned the whole payload array, so the id was "Array".
-        $this->assertStringContainsString("\$response->json()['data']['id']", $test);
+        $this->assertStringContainsString("\$response->json()['data']", $test);
         $this->assertStringNotContainsString("json('data.id')", $test);
     }
 
@@ -575,11 +575,11 @@ PHP
         [$exit, $output] = $this->runCmd(['Widget']);
         $this->assertSame(0, $exit, $output);
         $service = (string) file_get_contents($this->basePath . '/app/Services/WidgetService.php');
-        $this->assertStringContainsString('@return array{data: array<int, Widget>', $service);
+        $this->assertStringContainsString('@return array{data: array<int, \Siro\Core\Model>', $service);
         $this->assertStringContainsString('@param array<string, mixed> $data', $service);
         $this->assertStringContainsString('function create(array $data): Widget', $service);
         $repo = (string) file_get_contents($this->basePath . '/app/Repositories/WidgetRepository.php');
-        $this->assertStringContainsString('@return array{data: array<int, Widget>', $repo);
+        $this->assertStringContainsString('@return array{data: array<int, \Siro\Core\Model>', $repo);
         $this->assertStringContainsString('@param array<string, mixed> $data', $repo);
         $model = (string) file_get_contents($this->basePath . '/app/Models/Widget.php');
         $this->assertStringContainsString('@var array<int, string>', $model);

@@ -464,7 +464,8 @@ final class {$class}
 
     public function show(Request \$request): Response
     {
-        \$id = (int) \$request->param('id');
+        \$idParam = \$request->param('id');
+        \$id = is_numeric(\$idParam) ? (int) \$idParam : 0;
         if (\$id <= 0) return Response::error('Invalid id', 422);
         \$item = {$model}::find(\$id);
         if (\$item === null) return Response::error('{$model} not found', 404);
@@ -480,7 +481,8 @@ final class {$class}
 
     public function update(Request \$request): Response
     {
-        \$id = (int) \$request->param('id');
+        \$idParam = \$request->param('id');
+        \$id = is_numeric(\$idParam) ? (int) \$idParam : 0;
         if (\$id <= 0) return Response::error('Invalid id', 422);
         \$item = {$model}::find(\$id);
         if (\$item === null) return Response::error('{$model} not found', 404);
@@ -490,7 +492,8 @@ final class {$class}
 
     public function delete(Request \$request): Response
     {
-        \$id = (int) \$request->param('id');
+        \$idParam = \$request->param('id');
+        \$id = is_numeric(\$idParam) ? (int) \$idParam : 0;
         if (\$id <= 0) return Response::error('Invalid id', 422);
         \$item = {$model}::find(\$id);
         if (\$item === null) return Response::error('{$model} not found', 404);
@@ -534,7 +537,8 @@ final class {$class}
 
     public function show(Request \$request): Response
     {
-        \$id = (int) \$request->param('id');
+        \$idParam = \$request->param('id');
+        \$id = is_numeric(\$idParam) ? (int) \$idParam : 0;
         if (\$id <= 0) return Response::error('Invalid id', 422);
         \$item = \$this->service->getById(\$id);
         if (\$item === null) return Response::error('{$model} not found', 404);
@@ -549,7 +553,8 @@ final class {$class}
 
     public function update(Request \$request): Response
     {
-        \$id = (int) \$request->param('id');
+        \$idParam = \$request->param('id');
+        \$id = is_numeric(\$idParam) ? (int) \$idParam : 0;
         if (\$id <= 0) return Response::error('Invalid id', 422);
         \$item = \$this->service->update(\$id, \$request->validate([{$rules}]));
         if (\$item === null) return Response::error('{$model} not found', 404);
@@ -558,7 +563,8 @@ final class {$class}
 
     public function delete(Request \$request): Response
     {
-        \$id = (int) \$request->param('id');
+        \$idParam = \$request->param('id');
+        \$id = is_numeric(\$idParam) ? (int) \$idParam : 0;
         if (\$id <= 0) return Response::error('Invalid id', 422);
         return \$this->service->delete(\$id)
             ? Response::success(null, '{$model} deleted')
@@ -624,7 +630,7 @@ final class {$serviceName}
     {
     }
 
-    /** @return array{data: array<int, {$model}>, meta: array{page: int, per_page: int, total: int, last_page: int}} */
+    /** @return array{data: array<int, \Siro\Core\Model>, meta: array{page: int, per_page: int, total: int, last_page: int}} */
     public function getAll(int \$page = 1, int \$perPage = 20): array
     {
         return {$model}::query()->orderBy('id', 'DESC')->paginate(\$perPage, \$page);
@@ -680,7 +686,7 @@ final class {$serviceName}
     {
     }
 
-    /** @return array{data: array<int, {$model}>, meta: array{page: int, per_page: int, total: int, last_page: int}} */
+    /** @return array{data: array<int, \Siro\Core\Model>, meta: array{page: int, per_page: int, total: int, last_page: int}} */
     public function getAll(int \$page = 1, int \$perPage = 20): array
     {
         return \$this->repo->findAll(\$page, \$perPage);
@@ -737,7 +743,7 @@ use App\Models\\{$model};
 
 final class {$repoName}
 {
-    /** @return array{data: array<int, {$model}>, meta: array{page: int, per_page: int, total: int, last_page: int}} */
+    /** @return array{data: array<int, \Siro\Core\Model>, meta: array{page: int, per_page: int, total: int, last_page: int}} */
     public function findAll(int \$page = 1, int \$perPage = 20): array
     {
         return {$model}::query()->orderBy('id', 'DESC')->paginate(\$perPage, \$page);
@@ -1020,7 +1026,9 @@ PHP;
             } else {
                 $authNote = '';
                 $authLine = '$app = $this->createApp();' . "\n" .
-                    '            self::$authHeaders = $this->authenticate($app);';
+                    '            /** @var array<string, string> $headers */' . "\n" .
+                    '            $headers = $this->authenticate($app);' . "\n" .
+                    '            self::$authHeaders = $headers;';
             }
             $authSetup = <<<'PHP'
     /** @var array<string, string> */
@@ -1078,7 +1086,8 @@ final class {$className} extends TestCase
     public function testUpdateReturns200ForExistingRecord(): void
     {
         \$response = \$this->post('{$endpoint}', ['name' => 'Test {$model}']{$headers});
-        \$id = (int) (\$response->json()['data']['id'] ?? 0);
+        \$data = \$response->json()['data'] ?? null;
+        \$id = is_array(\$data) && isset(\$data['id']) && is_numeric(\$data['id']) ? (int) \$data['id'] : 0;
         \$this->put('{$endpoint}/' . \$id, ['name' => 'Updated {$model}']{$headers})->assertOk();
     }
 
@@ -1090,7 +1099,8 @@ final class {$className} extends TestCase
     public function testDeleteReturns200ForExistingRecord(): void
     {
         \$response = \$this->post('{$endpoint}', ['name' => 'Delete {$model}']{$headers});
-        \$id = (int) (\$response->json()['data']['id'] ?? 0);
+        \$data = \$response->json()['data'] ?? null;
+        \$id = is_array(\$data) && isset(\$data['id']) && is_numeric(\$data['id']) ? (int) \$data['id'] : 0;
         \$this->delete('{$endpoint}/' . \$id{$headers})->assertOk();
     }
 
