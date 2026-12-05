@@ -11,10 +11,38 @@ against v0.41.x continues to work unchanged.
 
 ---
 
-## Unreleased (v1.6.x patch)
+## v1.6.3 → v1.6.4 (2026-12-05)
 
 Behaviour fixes and small additive features only — no stable public API
-signature changes, no breaking changes.
+signature changes, **no breaking changes**. Code written against v1.6.3
+continues to work unchanged; the items below only change behaviour that
+was previously broken or silently wrong.
+
+### `key:generate` first run, `make:crud` duplicate guard, `env:check` masking (issues #135, #136)
+
+- **`key:generate` no longer refuses on the first run in a fresh app.**
+  The production guard now only protects an existing real secret: the
+  shipped `.env.example` placeholder (read from `.env` or loaded into
+  the process env by the bootstrap) never counts as a key, and
+  `APP_ENV` is read from the `.env` file when the process env does not
+  define it. Outside production a re-run with a real secret prints
+  `JWT_SECRET already exists, skipped.` and exits 0; production with a
+  real secret still refuses without `--force`.
+- **`make:crud` refuses (exit 1, nothing written) when `routes/api.php`
+  already serves the resource with hand-written routes** — injecting
+  duplicates used to shadow the existing resource; `--force` only
+  overwrites generator-owned files/routes. It also no longer generates
+  a duplicate `create_{table}_table` migration on re-runs, writes the
+  generated feature test into the directory the project's phpunit
+  config actually scans (skeleton: `tests/feature`), generated routes
+  default to `auth` + `throttle:60,1` (`--public` opts out with a
+  warning), and generated code carries PHPStan-max types.
+- **`env:check` no longer prints secret values** (presence + length
+  only) and strips inline comments/quotes when parsing `.env`, so
+  displayed values match the runtime values; the placeholder check
+  also catches the hyphenated `change-this…` shipped placeholder.
+
+No consumer code changes are required — upgrading core is enough.
 
 ### Validator strictness (shipped in 1.6.2, present in 1.6.3) + `bool` / `size` / `date_format` aliases (issue #134)
 
