@@ -37,35 +37,52 @@ final class KeyGenerateCommand implements \Siro\Core\Commands\CommandInterface
             }
         }
 
-        $appEnv = strtolower(trim((string) \Siro\Core\Env::get('APP_ENV', 'production')));
-        // A secret counts as "existing" when the process env has one OR
-        // the .env file already carries a real (non-placeholder)
+        $envContent = (string) file_get_contents($envPath);
+
+        // #136: on a fresh app the CLI bootstrap ran BEFORE this command
+        // copied .env.example to .env, so APP_ENV is usually unset in the
+        // process env. Defaulting that to "production" made the very
+        // first key:generate refuse. Read APP_ENV from the .env file
+        // itself when the process env does not define it; only a truly
+        // unknown environment defaults to production.
+        $appEnv = \Siro\Core\Env::get('APP_ENV');
+        if ($appEnv === null || trim($appEnv) === '') {
+            $appEnv = $this->envFileValue($envContent, 'APP_ENV') ?? 'production';
+        }
+        $appEnv = strtolower(trim($appEnv));
+
+        // A secret counts as "existing" when the process env has a real
+        // one OR the .env file already carries a real (non-placeholder)
         // JWT_SECRET line. Env::load() may not have run when the command
         // is constructed directly, so getenv() alone is not enough — but
         // a placeholder copied verbatim from .env.example is NOT a key:
-        // a fresh project must still generate a real one.
-        $envContent = (string) file_get_contents($envPath);
+        // a fresh project must still generate a real one. That holds for
+        // the process-env copy too: when the bootstrap loaded the freshly
+        // copied example, the process secret IS the example value.
         $processSecret = \Siro\Core\Env::get('JWT_SECRET');
         $hasSecret = ($processSecret !== null && $processSecret !== ''
-            && !$this->isPlaceholderSecret($processSecret))
+            && !$this->isPlaceholderSecret($processSecret)
+            && !$this->isExampleSecret($processSecret))
             || $this->envFileHasRealSecret($envContent);
 
-        if (!$force) {
-            // P0-3: production still refuses without --force (rotating the
-            // key invalidates every signed token). Outside production the
+        if (!$force && $hasSecret) {
+            // P0-3/#136: only an EXISTING real secret is protected.
+            // Production refuses to rotate it without --force (rotating
+            // invalidates every signed token); outside production the
             // command is idempotent: a re-run (e.g. the README Quickstart
             // chain after the installer already generated a key) prints
             // "already exists" and exits 0 instead of killing the chain.
+            // With no real secret yet (fresh app, example placeholder)
+            // generation proceeds in every environment — there is
+            // nothing to invalidate.
             if ($appEnv === 'production') {
                 $this->write('  Refusing to rotate JWT_SECRET on an existing/production environment.');
                 $this->write('  This would invalidate all signed tokens.');
                 $this->write('  Run with --force to overwrite anyway: php siro key:generate --force');
                 return 1;
             }
-            if ($hasSecret) {
-                $this->write('JWT_SECRET already exists, skipped.');
-                return 0;
-            }
+            $this->write('JWT_SECRET already exists, skipped.');
+            return 0;
         }
 
         $secret = bin2hex(random_bytes(32));
@@ -95,24 +112,61 @@ final class KeyGenerateCommand implements \Siro\Core\Commands\CommandInterface
      */
     private function envFileHasRealSecret(string $content): bool
     {
-        if (preg_match('/^JWT_SECRET=([^\r\n]*)/m', $content, $m) !== 1) {
+        $value = $this->envFileValue($content, 'JWT_SECRET');
+        if ($value === null || $value === '' || $this->isPlaceholderSecret($value)) {
             return false;
         }
-        $value = trim($m[1], " \t\"'");
-        if ($value === '' || $this->isPlaceholderSecret($value)) {
-            return false;
-        }
+        return !$this->isExampleSecret($value);
+    }
+
+    /**
+     * True when $value is exactly the JWT_SECRET shipped in
+     * .env.example (inline comment stripped). The example secret is
+     * public knowledge, so it never counts as an existing key —
+     * wherever it was read from (.env file or process env).
+     */
+    private function isExampleSecret(string $value): bool
+    {
         $examplePath = $this->basePath . DIRECTORY_SEPARATOR . '.env.example';
-        if (is_file($examplePath)) {
-            $example = (string) file_get_contents($examplePath);
-            if (preg_match('/^JWT_SECRET=([^\r\n]*)/m', $example, $m2) === 1) {
-                $exampleValue = trim($m2[1], " \t\"'");
-                if ($exampleValue !== '' && $value === $exampleValue) {
-                    return false;
+        if (!is_file($examplePath)) {
+            return false;
+        }
+        $exampleValue = $this->envFileValue((string) file_get_contents($examplePath), 'JWT_SECRET');
+        return $exampleValue !== null && $exampleValue !== '' && $value === $exampleValue;
+    }
+
+    /**
+     * Read one KEY=value from raw .env content the way Env::load()
+     * would: an inline comment (a '#' at the start or preceded by
+     * whitespace, outside quotes) is stripped and surrounding quotes
+     * are removed. Returns null when the key is absent.
+     */
+    private function envFileValue(string $content, string $key): ?string
+    {
+        if (preg_match('/^' . preg_quote($key, '/') . '=([^\r\n]*)/m', $content, $m) !== 1) {
+            return null;
+        }
+        $value = trim($m[1]);
+        if ($value !== '' && str_contains($value, '#')) {
+            $inSingle = false;
+            $inDouble = false;
+            $length = strlen($value);
+            for ($i = 0; $i < $length; $i++) {
+                $char = $value[$i];
+                if ($char === "'" && !$inDouble) {
+                    $inSingle = !$inSingle;
+                } elseif ($char === '"' && !$inSingle) {
+                    $inDouble = !$inDouble;
+                } elseif (
+                    $char === '#' && !$inSingle && !$inDouble
+                    && ($i === 0 || $value[$i - 1] === ' ' || $value[$i - 1] === "\t")
+                ) {
+                    $value = trim(substr($value, 0, $i));
+                    break;
                 }
             }
         }
-        return true;
+        return trim($value, " \t\"'");
     }
 
     private function isPlaceholderSecret(string $value): bool

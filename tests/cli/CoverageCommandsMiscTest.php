@@ -184,6 +184,24 @@ final class CoverageCommandsMiscTest extends TestCase
         $this->assertStringContainsString('[OK]   APP_NAME = CovApp', $out);
     }
 
+    public function testEnvCheckMasksSecretAndStripsInlineComments(): void
+    {
+        $secret = str_repeat('c3', 32);
+        $this->writeEnv(
+            "APP_NAME=\"Cov App\"   # application name\n"
+            . "APP_ENV=local   # environment\n"
+            . "APP_DEBUG=false   # debug\n"
+            . "JWT_SECRET=" . $secret . "   # signing secret\n"
+            . "DB_CONNECTION=sqlite   # engine\n"
+        );
+        [$code, $out] = $this->runCmd(new EnvCheckCommand($this->tempDir), []);
+        $this->assertSame(0, $code, $out);
+        $this->assertStringNotContainsString($secret, $out, 'env:check must never print the secret');
+        $this->assertStringContainsString('[OK]   JWT_SECRET = ******** (set, 64 chars)', $out);
+        $this->assertStringContainsString('[OK]   DB_CONNECTION = sqlite', $out);
+        $this->assertStringNotContainsString('# engine', $out);
+    }
+
     // ── FrankenphpServeCommand ───────────────────────────────────────
 
     public function testFrankenphpInvalidPorts(): void

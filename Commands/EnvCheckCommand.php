@@ -73,7 +73,10 @@ final class EnvCheckCommand implements \Siro\Core\Commands\CommandInterface
 
             if ($key === 'JWT_SECRET') {
                 $lower = strtolower((string) $value);
-                if (str_contains($lower, 'change_this') || str_contains($lower, 'your_secret')) {
+                if (
+                    str_contains($lower, 'change_this') || str_contains($lower, 'change-this')
+                    || str_contains($lower, 'your_secret') || str_contains($lower, 'your-secret')
+                ) {
                     $this
                         ->write('  [FAIL] ' . $key .
                         ' looks like a placeholder. Generate a real secret with: php siro key:generate');
@@ -92,7 +95,12 @@ final class EnvCheckCommand implements \Siro\Core\Commands\CommandInterface
                 }
             }
 
-            $this->write('  [OK]   ' . $key . ' = ' . $value);
+            // Never print secret values: env:check output ends up in CI
+            // logs and screen shares. Show presence + length only.
+            $display = self::isSensitiveKey($key)
+                ? '******** (set, ' . strlen((string) $value) . ' chars)'
+                : (string) $value;
+            $this->write('  [OK]   ' . $key . ' = ' . $display);
             $passed++;
         }
 
@@ -194,10 +202,43 @@ final class EnvCheckCommand implements \Siro\Core\Commands\CommandInterface
             }
             $key = trim(substr($line, 0, $pos));
             $value = trim(substr($line, $pos + 1));
+            // Strip inline comments the way Env::load() does, so the
+            // displayed/checked value matches the runtime value
+            // (KEY=value   # explanation).
+            if ($value !== '' && str_contains($value, '#')) {
+                $inSingle = false;
+                $inDouble = false;
+                $length = strlen($value);
+                for ($i = 0; $i < $length; $i++) {
+                    $char = $value[$i];
+                    if ($char === "'" && !$inDouble) {
+                        $inSingle = !$inSingle;
+                    } elseif ($char === '"' && !$inSingle) {
+                        $inDouble = !$inDouble;
+                    } elseif (
+                        $char === '#' && !$inSingle && !$inDouble
+                        && ($i === 0 || $value[$i - 1] === ' ' || $value[$i - 1] === "\t")
+                    ) {
+                        $value = trim(substr($value, 0, $i));
+                        break;
+                    }
+                }
+            }
+            $value = trim($value, " \t\"'");
             if ($key !== '') {
                 $values[$key] = $value;
             }
         }
         return $values;
+    }
+
+    private static function isSensitiveKey(string $key): bool
+    {
+        $upper = strtoupper($key);
+        return str_contains($upper, 'SECRET')
+            || str_contains($upper, 'PASSWORD')
+            || str_contains($upper, 'TOKEN')
+            || str_ends_with($upper, '_KEY')
+            || $upper === 'APP_KEY';
     }
 }
