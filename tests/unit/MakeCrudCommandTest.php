@@ -366,4 +366,234 @@ PHP
                 "\n--- file ---\n" . (string) file_get_contents($path)
         );
     }
+
+    // ─── P0-1: generated code must not pass created_at to ::create() ───
+
+    public function testRepositoryAndServiceDoNotPassCreatedAt(): void
+    {
+        [$exit] = $this->runCmd(['widget']);
+        $this->assertSame(0, $exit);
+        $repo = (string) file_get_contents($this->basePath . '/app/Repositories/WidgetRepository.php');
+        $this->assertStringContainsString('Widget::create($data)', $repo);
+        $this->assertStringNotContainsString("created_at' => date", $repo);
+        $service = (string) file_get_contents($this->basePath . '/app/Services/WidgetService.php');
+        $this->assertStringContainsString('repo->store($data)', $service);
+        $this->assertStringNotContainsString("created_at' => date", $service);
+    }
+
+    public function testServiceWithoutRepositoryDoesNotPassCreatedAt(): void
+    {
+        [$exit] = $this->runCmd(['widget', '--without-repository']);
+        $this->assertSame(0, $exit);
+        $service = (string) file_get_contents($this->basePath . '/app/Services/WidgetService.php');
+        $this->assertStringContainsString('Widget::create($data)', $service);
+        $this->assertStringNotContainsString("created_at' => date", $service);
+    }
+
+    // ─── P0-5: generated routes are auth-protected by default ───
+
+    public function testGeneratedRoutesAreAuthProtectedByDefault(): void
+    {
+        [$exit] = $this->runCmd(['Widget']);
+        $this->assertSame(0, $exit);
+        $routes = (string) file_get_contents($this->basePath . '/routes/api.php');
+        $this->assertStringContainsString("->middleware(['auth', 'throttle:60,1'])", $routes);
+        $this->assertStringContainsString("->middleware([JsonMiddleware::class, 'auth', 'throttle:60,1'])", $routes);
+        $this->assertStringNotContainsString('auth:admin', $routes);
+        $this->assertStringNotContainsString('PUBLIC', $routes);
+    }
+
+    public function testGeneratedRoutesWithRbacRequireAdminOnMutations(): void
+    {
+        [$exit] = $this->runCmd(['Widget', '--with-rbac']);
+        $this->assertSame(0, $exit);
+        $routes = (string) file_get_contents($this->basePath . '/routes/api.php');
+        $this->assertStringContainsString("->middleware([JsonMiddleware::class, 'auth:admin', 'throttle:60,1'])", $routes);
+        // Reads stay open to any authenticated user.
+        $this->assertStringContainsString("->middleware(['auth', 'throttle:60,1'])", $routes);
+    }
+
+    public function testGeneratedRoutesWithPublicArePublicAndWarn(): void
+    {
+        [$exit, $output] = $this->runCmd(['Widget', '--public']);
+        $this->assertSame(0, $exit);
+        $routes = (string) file_get_contents($this->basePath . '/routes/api.php');
+        $this->assertStringNotContainsString("'auth'", $routes);
+        $this->assertStringNotContainsString('throttle:60,1', $routes);
+        $this->assertStringContainsString('WARNING', $output);
+        $this->assertStringContainsString('PUBLIC', $output);
+    }
+
+    // ─── P0-2: generated test uses the lowercase route and logs in ───
+
+    public function testGeneratedTestUsesLowercaseRouteAndAuthenticates(): void
+    {
+        [$exit] = $this->runCmd(['Widget']);
+        $this->assertSame(0, $exit);
+        $test = (string) file_get_contents($this->basePath . '/tests/Feature/WidgetTest.php');
+        $this->assertStringContainsString("'/api/widget'", $test);
+        $this->assertStringNotContainsString("'/api/Widget'", $test);
+        $this->assertStringContainsString('authenticate(', $test);
+        $this->assertStringContainsString('self::$authHeaders', $test);
+        // TestResponse::json() takes no argument: the old json('data.id')
+        // returned the whole payload array, so the id was "Array".
+        $this->assertStringContainsString("\$response->json()['data']", $test);
+        $this->assertStringNotContainsString("json('data.id')", $test);
+    }
+
+    public function testGeneratedTestWithRbacLogsInAsAdmin(): void
+    {
+        [$exit] = $this->runCmd(['Widget', '--with-rbac']);
+        $this->assertSame(0, $exit);
+        $test = (string) file_get_contents($this->basePath . '/tests/Feature/WidgetTest.php');
+        $this->assertStringContainsString("registerUser('widget', Role::ADMIN)", $test);
+        $this->assertStringContainsString('use App\\Role;', $test);
+        $this->assertStringContainsString("'/api/widget'", $test);
+    }
+
+    public function testGeneratedTestWithPublicHasNoAuth(): void
+    {
+        [$exit] = $this->runCmd(['Widget', '--public']);
+        $this->assertSame(0, $exit);
+        $test = (string) file_get_contents($this->basePath . '/tests/Feature/WidgetTest.php');
+        $this->assertStringNotContainsString('authenticate(', $test);
+        $this->assertStringNotContainsString('authHeaders', $test);
+        $this->assertStringContainsString("'/api/widget'", $test);
+    }
+
+    public function testNextStepsHintUsesLowercaseRoute(): void
+    {
+        [$exit, $output] = $this->runCmd(['Widget']);
+        $this->assertSame(0, $exit);
+        $this->assertStringContainsString('api:test GET /api/widget', $output);
+        $this->assertStringNotContainsString('/api/Widget', $output);
+    }
+
+    // ─── P0-2: phpunit.xml is generated when the project has none ───
+
+    public function testPhpunitConfigGeneratedWhenMissing(): void
+    {
+        [$exit] = $this->runCmd(['widget']);
+        $this->assertSame(0, $exit);
+        $xmlPath = $this->basePath . '/phpunit.xml';
+        $this->assertFileExists($xmlPath);
+        $xml = (string) file_get_contents($xmlPath);
+        $this->assertStringContainsString('bootstrap="tests/bootstrap.php"', $xml);
+        $this->assertStringContainsString('<testsuite name="Feature">', $xml);
+        $this->assertStringContainsString('<directory suffix="Test.php">tests/Feature</directory>', $xml);
+        $parsed = simplexml_load_string($xml);
+        $this->assertNotFalse($parsed, 'generated phpunit.xml must be valid XML');
+        // The test bootstrap is generated too when the project has none.
+        $this->assertFileExists($this->basePath . '/tests/bootstrap.php');
+    }
+
+    // ─── #135: duplicate resource / migration / test-dir ───
+
+    public function testRefusesWhenHandWrittenResourceRoutesExist(): void
+    {
+        // The skeleton ships products via $router->resource(...). The
+        // old generator injected duplicate routes that shadowed them
+        // (GET public, POST admin 403). It must refuse and write nothing.
+        $routes = "<?php\n\n\$router->group(['prefix' => 'api'], function (\$router) {\n"
+            . "    \$router->resource('products', \\App\\Controllers\\ProductController::class,"
+            . " ['auth', 'throttle:60,1']);\n});\n";
+        file_put_contents($this->basePath . '/routes/api.php', $routes);
+
+        [$exit, $output] = $this->runCmd(['products']);
+        $this->assertSame(1, $exit, $output);
+        $this->assertStringContainsString('already has routes', $output);
+        $this->assertSame($routes, (string) file_get_contents($this->basePath . '/routes/api.php'));
+        $this->assertFileDoesNotExist($this->basePath . '/app/Models/Product.php');
+        $migrations = glob($this->basePath . '/database/migrations/*_create_products_table.php');
+        $this->assertEmpty($migrations);
+
+        // Singular input hits the same shipped resource; --force does
+        // not override hand-written routes either.
+        [$exit2, $output2] = $this->runCmd(['Product', '--force']);
+        $this->assertSame(1, $exit2, $output2);
+        $this->assertSame($routes, (string) file_get_contents($this->basePath . '/routes/api.php'));
+    }
+
+    public function testRefusesWhenHandWrittenVerbRoutesExist(): void
+    {
+        $routes = "<?php\n\n\$router->group(['prefix' => 'api'], function (\$router) {\n"
+            . "    \$router->get('/gadgets', [\\App\\Controllers\\GadgetController::class, 'index']);\n});\n";
+        file_put_contents($this->basePath . '/routes/api.php', $routes);
+
+        [$exit, $output] = $this->runCmd(['Gadget']);
+        $this->assertSame(1, $exit, $output);
+        $this->assertStringContainsString('already has routes', $output);
+        $this->assertSame($routes, (string) file_get_contents($this->basePath . '/routes/api.php'));
+    }
+
+    public function testDoesNotGenerateDuplicateCreateTableMigration(): void
+    {
+        mkdir($this->basePath . '/database/migrations', 0777, true);
+        file_put_contents(
+            $this->basePath . '/database/migrations/20260101000000_create_widgets_table.php',
+            "<?php // existing\n"
+        );
+
+        [$exit, $output] = $this->runCmd(['Widget']);
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringContainsString('not generating a duplicate migration', $output);
+        $migrations = glob($this->basePath . '/database/migrations/*_create_widgets_table.php');
+        $this->assertCount(1, $migrations === false ? [] : $migrations);
+
+        // Re-running the generator must not stack migrations either.
+        [$exit2] = $this->runCmd(['Widget', '--force']);
+        $this->assertSame(0, $exit2);
+        $migrations = glob($this->basePath . '/database/migrations/*_create_widgets_table.php');
+        $this->assertCount(1, $migrations === false ? [] : $migrations);
+    }
+
+    public function testGeneratedTestLandsInPhpunitScannedDirectory(): void
+    {
+        // Skeleton phpunit.xml scans tests/feature (lowercase). The
+        // generated test must land there or the printed
+        // --testsuite=Feature command runs 0 tests (false green).
+        mkdir($this->basePath . '/tests/feature', 0777, true);
+        file_put_contents(
+            $this->basePath . '/phpunit.xml',
+            "<?xml version=\"1.0\"?>\n<phpunit bootstrap=\"tests/bootstrap.php\">"
+            . "<testsuites><testsuite name=\"Feature\">"
+            . "<directory suffix=\"Test.php\">tests/feature</directory>"
+            . "</testsuite></testsuites></phpunit>\n"
+        );
+
+        [$exit, $output] = $this->runCmd(['Widget']);
+        $this->assertSame(0, $exit, $output);
+        $this->assertFileExists($this->basePath . '/tests/feature/WidgetTest.php');
+        $this->assertFileDoesNotExist($this->basePath . '/tests/Feature/WidgetTest.php');
+        $this->assertStringContainsString('Generated: tests/feature/WidgetTest.php', $output);
+        $test = (string) file_get_contents($this->basePath . '/tests/feature/WidgetTest.php');
+        $this->assertStringContainsString("'/api/widget'", $test);
+    }
+
+    public function testGeneratedCodeCarriesPhpStanTypes(): void
+    {
+        [$exit, $output] = $this->runCmd(['Widget']);
+        $this->assertSame(0, $exit, $output);
+        $service = (string) file_get_contents($this->basePath . '/app/Services/WidgetService.php');
+        $this->assertStringContainsString('@return array{data: array<int, \Siro\Core\Model>', $service);
+        $this->assertStringContainsString('@param array<string, mixed> $data', $service);
+        $this->assertStringContainsString('function create(array $data): Widget', $service);
+        $repo = (string) file_get_contents($this->basePath . '/app/Repositories/WidgetRepository.php');
+        $this->assertStringContainsString('@return array{data: array<int, \Siro\Core\Model>', $repo);
+        $this->assertStringContainsString('@param array<string, mixed> $data', $repo);
+        $model = (string) file_get_contents($this->basePath . '/app/Models/Widget.php');
+        $this->assertStringContainsString('@var array<int, string>', $model);
+        $resource = (string) file_get_contents($this->basePath . '/app/Resources/WidgetResource.php');
+        $this->assertStringContainsString('@return array<string, mixed>', $resource);
+    }
+
+    public function testPhpunitConfigNotOverwrittenWhenPresent(): void
+    {
+        $marker = '<!-- keep me -->';
+        file_put_contents($this->basePath . '/phpunit.xml', $marker);
+        [$exit, $output] = $this->runCmd(['widget']);
+        $this->assertSame(0, $exit);
+        $this->assertSame($marker, (string) file_get_contents($this->basePath . '/phpunit.xml'));
+        $this->assertStringContainsString('Exists: phpunit.xml (skipped)', $output);
+    }
 }

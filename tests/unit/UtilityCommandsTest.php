@@ -490,6 +490,28 @@ final class UtilityCommandsTest extends TestCase
         $this->assertContains($exit, [0, 1]);
     }
 
+    // Ported from main (a2670e1, tests/cli/CoverageCommandsMiscTest.php,
+    // which does not exist on the release branch): env:check must mask
+    // secret values and strip inline comments.
+    public function testEnvCheckMasksSecretAndStripsInlineComments(): void
+    {
+        $secret = str_repeat('c3', 32);
+        file_put_contents(
+            $this->basePath . '/.env',
+            "APP_NAME=\"Cov App\"   # application name\n"
+            . "APP_ENV=local   # environment\n"
+            . "APP_DEBUG=false   # debug\n"
+            . 'JWT_SECRET=' . $secret . "   # signing key\n"
+            . "DB_CONNECTION=sqlite   # engine\n"
+        );
+        [$code, $out] = $this->runCmd(\Siro\Core\Commands\EnvCheckCommand::class, []);
+        $this->assertSame(0, $code, $out);
+        $this->assertStringNotContainsString($secret, $out, 'env:check must never print the secret');
+        $this->assertStringContainsString('[OK]   JWT_SECRET = ******** (set, 64 chars)', $out);
+        $this->assertStringContainsString('[OK]   DB_CONNECTION = sqlite', $out);
+        $this->assertStringNotContainsString('# engine', $out);
+    }
+
     public function testRuntimeList(): void
     {
         [$exit, $output] = $this->runCmd(\Siro\Core\Commands\RuntimeCommand::class, ['list']);
