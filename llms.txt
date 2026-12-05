@@ -59,7 +59,7 @@ Response::raw('content', 'text/plain', 200);
 - `paginate($perPage, $page)` returns `{data: [...], meta: {page, per_page, total, last_page}}`
 
 ## Validation Rules
-required, email, numeric, integer, min:N, max:N, confirmed, in:a,b, unique:table,column, exists:table,column, image, pdf, string, boolean, url, date, array, nullable
+required, email, numeric, integer, min:N, max:N, size:N, confirmed, in:a,b, unique:table,column, exists:table,column, image, pdf, string, boolean (alias bool), url, date, date_format:FMT, array, nullable
 
 ## Security
 - JWT with HS256/RS256, refresh token rotation, token version revocation

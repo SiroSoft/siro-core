@@ -1,5 +1,10 @@
 # Changelog — siro-core
 
+## Unreleased
+
+### Added
+- `Validator` now supports the Laravel-style rule names consumers actually use (issue #134): `bool` (alias of `boolean`, identical semantics), `size:N` (exact equality — numeric values/numeric strings by value, non-numeric strings by trimmed length, arrays by element count, valid uploaded files by ceil KB; the same uniform measurement as `min`/`max`, so `'123'` has size 123, not length 3) and `date_format:FMT` (strict parse under the given PHP date format with exact round-trip; a wrong-format value is a validation failure, not an exception). A missing/invalid parameter for `size`/`date_format` throws `InvalidArgumentException` (programmer error in the rule string; both names previously threw as unknown rules, so this is not a regression). The strictness shipped in 1.6.2/1.6.3 is unchanged: genuinely unknown rule names still throw, and `array`/`string`/`boolean`/`image` remain enforced — both are now documented as an explicit upgrade note in `docs/VALIDATION.md` and `UPGRADE.md`, since the 1.6.3 release notes did not call the behaviour change out.
+
 ## v1.6.3 (2026-12-04)
 
 Patch release: 11 behaviour fixes backported from main (PRs #130–#133). **No breaking changes** — no stable public API signature changes; code written against v1.6.2 continues to work unchanged. This branch does NOT contain the v2.0.0 breaking changes from main (Gate `before()` hook signature, `select()`/`groupBy()` function-like-string rejection).

@@ -79,18 +79,43 @@ public function store(Request $request): Response
 | `string`    | Must be a string (`is_string`); integers, floats and booleans fail. |
 | `array`     | Must be an array (`is_array`). |
 | `boolean`   | Must be `true`/`false`, `1`/`0`, or `'1'`/`'0'`/`'true'`/`'false'`. `'yes'`, `'no'`, `'on'`, `'off'`, `2`, … fail. |
+| `bool`      | Alias of `boolean` with identical semantics (Laravel-style name, added for issue #134). |
 | `date`      | Must be a real calendar date in strict ISO form: `Y-m-d` or `Y-m-d H:i:s`. Relative strings (`'tomorrow'`), bare timestamps (`1`) and impossible dates (`2026-02-30`) fail. |
+| `date_format:FMT` | Must be a string that parses under `FMT` (a PHP `DateTime` format, e.g. `date_format:Y-m-d`, `date_format:d/m/Y`, `date_format:H:i:s`) **and round-trips exactly** — impossible dates (`2026-02-30` under `Y-m-d`), non-padded fields (`2026-2-3` under `Y-m-d`) and trailing data fail. A wrong-format value is a validation failure, never an exception. The format cannot contain `\|` (it would split the rule string). Omitting the format (`date_format` with no `:FMT`) throws `InvalidArgumentException` — that is a programmer error in the rule string. |
 | `url`       | Must be a valid URL                                         |
 | `file`      | Must be a valid uploaded file (`UploadedFile` + `isValid()`) |
 | `image`     | Must be a valid uploaded image file: `UploadedFile::isImage()` cross-checks the claimed extension against the detected MIME type (`jpeg`/`png`/`gif`/`webp`). Non-file values and non-image files fail. |
 | `min:N`     | Minimum length / value / file size in KB. **Uniform rule:** numeric values and numeric strings compare numerically; non-numeric strings compare by (trimmed) length. Booleans always fail. |
 | `max:N`     | Maximum length / value / file size in KB — same uniform rule as `min`. (A field literally named `phone` is no longer special-cased to length: digit-only phone strings compare numerically, so use `regex` for phone length.) |
+| `size:N`    | Measured size must equal `N` **exactly** (Laravel semantics, adapted to the `min`/`max` uniform rule): numbers and **numeric strings** compare by numeric value (`'123'` has size 123, not length 3 — unlike Laravel, which measures length unless a numeric rule is present); non-numeric strings compare by (trimmed) length (`'VND'` passes `size:3`); arrays compare by element count (`[1,2]` passes `size:2`, with or without an `array` rule); valid uploaded files compare by size in KB (ceil), as in `min`/`max`. Booleans always fail. A missing or non-numeric `N` throws `InvalidArgumentException` (programmer error in the rule string). |
 | `confirmed` | Field must match `{field}_confirmation`                     |
 | `in:a,b,c`  | Value must be one of the comma-separated list               |
 | `regex:/pattern/` | Must match the given regular expression. An uncompilable pattern is a validation failure, never a raw PHP warning. |
 | `unique:table,column` | Value must not exist in the database table      |
 | `exists:table,column` | Value must exist in the database table           |
 | `required_if:field,value` | Required when another field equals a value — compared strictly, **plus loose numeric equivalence**, so `required_if:flag,1` fires for the integer `1` and float `1.0` (e.g. JSON-decoded) as well as the string `'1'`. |
+
+### Strictness and aliases (issue #134)
+
+Since the post-1.6.1 enforcement round (shipped in 1.6.2, present in
+1.6.3), the Validator is **strict**:
+
+- An **unknown rule name throws** `InvalidArgumentException`. Before
+  that round, unknown names were silently ignored, so a typo — or a
+  Laravel-style name core did not implement — meant "no check".
+  Upgrading a consumer across that boundary can therefore turn
+  previously-passing requests into exceptions; that is deliberate
+  (a rule string that does nothing is a bug), but it is a behaviour
+  change to plan for. See `UPGRADE.md`.
+- `array`, `string`, `boolean` and `image` are **enforced**. They
+  were previously unregistered names and were silently ignored like
+  any unknown rule; code that validated with e.g. `nullable|array`
+  and then did its own `is_array()` check now gets a
+  `ValidationException` from `$request->validate()` first.
+- The Laravel-style names consumers actually use are supported as
+  real rules instead of throwing: **`bool`** (alias of `boolean`),
+  **`size:N`** and **`date_format:FMT`** (semantics in the table
+  above). Genuinely unknown names still throw.
 
 ### Wildcard rules
 
@@ -109,8 +134,8 @@ public function store(Request $request): Response
   covered by tests.
 - `date` accepts only `Y-m-d` and `Y-m-d H:i:s`. Other formats
   (`d/m/Y`, RFC strings, …) fail even when they describe a real
-  date — extend the format list deliberately, not by falling back
-  to `strtotime()`.
+  date — use `date_format:FMT` for a specific format instead of
+  falling back to `strtotime()`.
 - `pdf` / `extensions` are **not** `Validator` rules: they are
   handled by `Request::validateFile()` only. Using them in a
   `Validator::make()` / `$request->validate()` rule string throws
@@ -207,6 +232,8 @@ The `validation.X` keys map to translation keys used by `Lang::get()`. Available
 | `validation.string`    | `:field must be a string`               |
 | `validation.boolean`   | `:field must be a boolean`              |
 | `validation.array`     | `:field must be an array`               |
+| `validation.size`      | `:field must be :size`                  |
+| `validation.date_format` | `:field must match the format :format` |
 
 ---
 
