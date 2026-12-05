@@ -60,6 +60,50 @@ Plain column names, `*`, `table.*`, and numeric literals still work unchanged.
 Behaviour fixes and small additive features only — no stable public API
 signature changes, no breaking changes.
 
+### Validator strictness (shipped in 1.6.2, present in 1.6.3) + `bool` / `size` / `date_format` aliases (issue #134)
+
+The post-1.6.1 enforcement round changed Validator behaviour in ways
+that can break a consumer upgrading across it (e.g. 1.3.1 → 1.6.3),
+even though the 1.6.3 release notes listed only bug fixes:
+
+- **Unknown rule names now throw** `InvalidArgumentException`
+  instead of being silently ignored. A typo in a rule string — or a
+  rule name core does not implement — is now a loud programmer
+  error, never a skipped check. (Empty segments from a trailing
+  `|` are still ignored.)
+- **`array`, `string`, `boolean` and `image` are now enforced.**
+  They were previously unregistered names, silently ignored like
+  any unknown rule. Code that validated with e.g. `nullable|array`
+  and then ran its own `is_array()` check returning 422 now gets a
+  `ValidationException` from `$request->validate()` before its own
+  check runs — through the HTTP kernel that is still a 422, but
+  direct controller calls (tests) will see the exception escape.
+
+To keep Laravel-style rule strings working under the strict check,
+core now implements the three names consumers were actually using:
+
+- **`bool`** — alias of `boolean`, identical semantics
+  (`true`/`false`, `1`/`0`, `'1'`/`'0'`/`'true'`/`'false'`).
+- **`size:N`** — exact equality, measured with the same uniform
+  rule as `min`/`max`: numbers and numeric strings by numeric
+  value (`'123'` has size 123, **not** length 3 — this differs
+  from Laravel, which measures length unless a numeric rule is
+  present), non-numeric strings by trimmed length (`'VND'` passes
+  `size:3`), arrays by element count, valid uploaded files by
+  ceil KB. Booleans always fail.
+- **`date_format:FMT`** — the value must be a string that parses
+  under the PHP date format `FMT` and round-trips exactly
+  (`date_format:Y-m-d` accepts `2026-12-05`, rejects `05/12/2026`,
+  `2026-02-30` and `2026-2-3`). A wrong-format value is a normal
+  validation failure, never an exception.
+
+A missing or invalid parameter (`size` with no `:N`, `date_format`
+with no `:FMT`) throws `InvalidArgumentException`: that is a
+programmer error in the rule string, and both names threw as
+unknown rules before this change, so nothing that worked before
+breaks. No consumer code changes are required for `bool`/`size`/
+`date_format` — upgrading core is enough.
+
 ### DB/relations bug fixes (4 Dec 2026)
 
 - **`withCount()` counts now land on the model.** Previously the computed
