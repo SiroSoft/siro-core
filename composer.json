@@ -65,6 +65,8 @@
         "test:coverage": "php -d zend_extension=xdebug phpunit --coverage-html coverage/html",
         "test:mutation": "infection --min-msi=20 --threads=4",
         "test:benchmark": "@php benchmark.php",
+        "bench:http": "@php scripts/bench-http.php",
+        "bench:compare": "@php scripts/bench-compare.php",
         "benchmark:ci": "@php scripts/benchmark-ci.php",
         "test:fuzz": "@php scripts/fuzz.php",
         "test:chaos": "@php scripts/chaos-test.php",
