@@ -32,3 +32,62 @@
 # Git files
 .gitattributes text
 .gitignore text
+
+# --- export-ignore: keep Packagist dist lean (runtime only) ---
+# Kept in dist: all runtime PHP (root classes, Commands/, Ai/, Auth/, DB/,
+# Middleware/, Cache/, Logger/, Queue/, Mail/, Webhook/, Attributes/, Debug/,
+# Lite/, Testing/, Observers/), config/, database/, preload.php,
+# composer.json, README.md, LICENSE, CHANGELOG.md, SECURITY.md, UPGRADE.md,
+# MIGRATION.md, llms.txt.
+/tests export-ignore
+/docs export-ignore
+/scripts export-ignore
+/tools export-ignore
+/semgrep-rules export-ignore
+/.github export-ignore
+/.vscode export-ignore
+/composer.lock export-ignore
+/phpunit.xml export-ignore
+/phpunit.xml.dist export-ignore
+/phpunit-auth.xml export-ignore
+/phpunit-ci.xml export-ignore
+/phpunit-infection.xml export-ignore
+/phpunit-middleware.xml export-ignore
+/phpstan.neon export-ignore
+/phpstan-baseline.neon export-ignore
+/psalm.xml export-ignore
+/psalm-baseline.xml export-ignore
+/phpcs.xml export-ignore
+/phpdoc.dist.xml export-ignore
+/infection.json export-ignore
+/infection-auth.json export-ignore
+/infection-middleware.json export-ignore
+/depfile.yaml export-ignore
+/sonar-project.properties export-ignore
+/Makefile export-ignore
+/benchmark.php export-ignore
+/.env.bench export-ignore
+/.env.siro export-ignore
+/.env.testing export-ignore
+/.cursorrules export-ignore
+/.editorconfig export-ignore
+/.gitleaks.toml export-ignore
+/.gitleaksignore export-ignore
+/.mailmap export-ignore
+/.gitignore export-ignore
+/.gitattributes export-ignore
+/API_SURFACE.md export-ignore
+/B1_SOAK_REPORT.md export-ignore
+/B2_SOAK_REPORT.md export-ignore
+/D1_SOAK_REPORT.md export-ignore
+/BENCHMARK.md export-ignore
+/CODE_OF_CONDUCT.md export-ignore
+/CONTRIBUTING.md export-ignore
+/COVERAGE.md export-ignore
+/KNOWN_ISSUES.md export-ignore
+/ONBOARDING.md export-ignore
+/RELEASE_CHECKLIST.md export-ignore
+/RELEASE_NOTES.md export-ignore
+/RELEASE_PROCESS.md export-ignore
+/ROADMAP_V1.md export-ignore
+/V1_STATUS.md export-ignore
