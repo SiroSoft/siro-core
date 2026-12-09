@@ -3,11 +3,13 @@
 > Use this when helping developers write code with Siro.
 
 ## Overview
-Siro is a zero-dependency PHP 8.2+ micro-framework for building APIs.
-- 24,870 LOC, 0 external dependencies
+Siro is a zero-dependency PHP micro-framework for building APIs.
+- Current version: v1.6.4 (sirosoft/core on Packagist)
+- Requires PHP >= 8.4.1; runtime deps are PHP extensions only
+  (ext-pdo, ext-json, ext-mbstring, ext-curl, ext-openssl, ext-fileinfo)
 - Namespace: `Siro\Core\`
-- 1,312 tests passing, PHPStan level 7 (0 errors)
-- Sub-millisecond boot, ~4MB RAM per request
+- 23,353 tests / 45,603 assertions passing, PHPStan level max (0 errors)
+- Skeleton app: `composer create-project sirosoft/api`
 
 ## Key Classes
 - `App` — Application bootstrap and request lifecycle
@@ -24,6 +26,14 @@ Siro is a zero-dependency PHP 8.2+ micro-framework for building APIs.
 - `Event` — Simple event emitter
 - `Queue` — Database-backed job queue
 - `Metrics` — Prometheus metrics collector
+
+## AI (EXPERIMENTAL)
+`Siro\Core\Ai\` is EXPERIMENTAL — the API may change in minor releases.
+- Providers: `OpenAiCompatibleProvider`, `AnthropicProvider`,
+  `GeminiProvider` behind `LlmProvider` / `ProviderFactory`
+- `Agent`, `Tool` + `ToolRegistry`, `ChatSession`, `Embeddings`,
+  `VectorStore`, `StructuredOutput`, SSE streaming via `SseResponse`
+- MCP support under `Ai\Mcp\`; standalone server: sirosoft/mcp-server
 
 ## Middleware
 All implement `MiddlewareInterface::handle(Request, callable $next): mixed`
@@ -83,6 +93,7 @@ required, email, numeric, integer, min:N, max:N, size:N, confirmed, in:a,b, uniq
 - `config:cache` — Cache config for production
 
 ## Links
+- Docs: https://sirophp.com/docs
 - Core: https://github.com/SiroSoft/siro-core
 - Skeleton: https://github.com/SiroSoft/SiroPHP
-- Docs: https://sirophp.com/docs
+- MCP server: https://github.com/SiroSoft/siro-mcp-server
