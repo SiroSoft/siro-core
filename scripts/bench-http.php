@@ -22,7 +22,10 @@
  * p50 latency is inflated by queueing — use these numbers to compare
  * workloads and releases on the same machine, not as production capacity.
  * FrankenPHP / RoadRunner are NOT bundled: if either binary is on PATH the
- * script reports it, but the baseline stays php -S (see docs/BENCHMARK.md).
+ * script reports it, but the baseline stays php -S (see BENCHMARK.md).
+ * For a cross-framework comparison (SiroPHP vs Laravel vs Slim) use
+ * scripts/bench-compare.php instead — same client, rotating target order,
+ * median-of-rounds summary.
  *
  * Exit code: 0 when every request returned 200, 1 otherwise (server failed
  * to start, readiness timeout, or any non-200 response).

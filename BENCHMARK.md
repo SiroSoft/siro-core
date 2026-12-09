@@ -30,6 +30,15 @@ php scripts/bench-http.php
 #          --port=8123 --log=docs/bench-logs/my-run.json --no-log --keep-tmp
 # Raw JSON log per run is written to docs/bench-logs/bench-YYYYMMDD-HHMMSS.json
 
+# Cross-framework comparison (SiroPHP vs Laravel vs Slim, same host/conditions)
+php scripts/bench-compare.php \
+    --target=siro|/path/to/siro-app/public|/path/to/siro-app/public/index.php \
+    --target=laravel|/path/to/laravel-app/public|/path/to/laravel-app/public/index.php \
+    --target=slim|/path/to/slim-app/public|/path/to/slim-app/public/index.php \
+    --token=bench-token --rounds=3 --duration=10 --concurrency=10
+# or: composer bench:compare -- --target=... --target=...
+# App setup + endpoint code: see "Cross-framework HTTP comparison" below.
+
 # Real HTTP load test (k6, against a staging app — see scripts/loadtest-report-1.5.0.md)
 BASE_URL=http://127.0.0.1:8080 API_KEY=<key> VUS=10 STEADY=20s k6 run scripts/loadtest-k6.js
 ```
@@ -115,6 +124,112 @@ How to read these numbers:
 - **The two rounds differ by up to ~2× on hello/CRUD** (201 → 323 req/s) at nearly the same load average — the VM is shared with other lanes' test suites, and the numbers move with whatever else is running. Treat them as a baseline band, not a point estimate. Re-run on a quiet host (load < 1) for absolute numbers.
 - **Auth is bcrypt-dominated, not framework-dominated.** The stock `ApiKey::validate()` runs `password_verify()` (bcrypt) on every request; an isolated `password_verify` measured **~1,662 ms** on this loaded VM (1.5 shared vCPUs, load ~14), so auth service time is ~1–2 s and req/s stays ~1. The evaluation lane's auth number used JWT (HMAC verify, microseconds) instead — the two auth workloads are not comparable. If auth throughput matters, the lever is the ApiKey verification cost (e.g. cache the SHA-256 lookup, cost the bcrypt), not routing.
 - **FrankenPHP / RoadRunner: not available on this machine** (`which frankenphp roadrunner` finds neither), so no multi-worker baseline exists yet. The suite is ready for them: re-run the same command behind either server once a binary is available and append the round to this table.
+
+---
+
+## Cross-framework HTTP comparison (SiroPHP vs Laravel vs Slim)
+
+`scripts/bench-compare.php` (or `composer bench:compare`) measures several
+PHP apps back-to-back on the same host with identical conditions, so the
+**ratios** between frameworks are meaningful even when the host is too
+shared for trustworthy absolute numbers. It reuses the exact curl_multi
+client of `scripts/bench-http.php`.
+
+### Method
+
+- **One target at a time**, each under `php -S` (single-threaded,
+  `PHP_CLI_SERVER_WORKERS=1`, OPcache on, pcov/xdebug off, identical flags
+  and PHP binary for every target). php -S is a development server: req/s
+  here is ~1/service time and p50 latency is inflated by queueing at the
+  chosen concurrency. This measures per-request framework cost, not
+  production capacity under nginx/PHP-FPM/FrankenPHP.
+- **Rounds with rotating order**: `--rounds=3` (minimum for a median); the
+  starting target rotates each round so host-load drift does not
+  systematically favour whichever framework runs first. Each target gets a
+  1 s warmup per workload (not measured) after its server starts.
+- **Summary = median of rounds + CV** (coefficient of variation of req/s
+  across rounds). CV above ~15% means the host was too noisy: treat the
+  median as a band, re-run on a quieter machine, do not publish it as a
+  point estimate. `--max-load=N --strict-load` aborts instead of measuring
+  when the 1-minute load average exceeds N. Load average before/after
+  every target-round is recorded in the JSON log
+  (`docs/bench-logs/compare-YYYYMMDD-HHMMSS.json`).
+- **Default installs, production mode**: `composer install --no-dev
+  --optimize-autoloader`, `APP_ENV=production`, debug off, no config/route
+  cache for any framework (OPcache only), SQLite file DB per app with
+  identical seed data.
+
+### Workloads (identical logic and payload shape in every app)
+
+| Workload | Endpoint | What it does |
+|----------|----------|--------------|
+| hello | `GET /bench/hello` | Routing + JSON `{"message":"ok"}`, no DB, no auth |
+| crud | `GET /bench/products` | `SELECT id, name, price FROM bench_products ORDER BY id LIMIT 20` (50 seeded rows), JSON list |
+| auth | `GET /bench/me` | `Authorization: Bearer <token>` → SHA-256 hash → `SELECT user_id, name FROM bench_tokens WHERE token_hash = ?`, JSON user |
+
+Auth note: this is a **token-lookup** workload implemented the same way in
+all three apps (Slim has no built-in auth; Laravel's Sanctum does the same
+SHA-256 lookup; SiroPHP's stock ApiKey path additionally runs bcrypt
+`password_verify` per request — see the P0-8 auth note above). It compares
+routing + DB lookup cost, not each framework's stock auth defaults.
+
+### Reproduce the apps
+
+Seed (same for every app; point each app's SQLite config at its own copy):
+
+```sql
+CREATE TABLE bench_products (id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name VARCHAR(255) NOT NULL, price INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE bench_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL, name VARCHAR(255) NOT NULL, token_hash VARCHAR(64) NOT NULL);
+-- 50 rows: ('Product N', N*100, <unix time>) for N = 1..50
+-- 1 token row: (1, 'Bench', sha256('bench-token'))
+```
+
+- **SiroPHP**: `composer create-project sirosoft/api siro-app`, `.env` with
+  `APP_ENV=production`, `APP_DEBUG=false`, SQLite; append to
+  `routes/api.php`:
+
+  ```php
+  $app->router->get('/bench/hello', fn (\Siro\Core\Request $req): \Siro\Core\Response
+      => \Siro\Core\Response::success(['message' => 'ok']));
+  $app->router->get('/bench/products', function (\Siro\Core\Request $req): \Siro\Core\Response {
+      $rows = \Siro\Core\Database::select(
+          'SELECT id, name, price FROM bench_products ORDER BY id LIMIT 20');
+      return \Siro\Core\Response::success(['data' => $rows, 'total' => count($rows)]);
+  });
+  $app->router->get('/bench/me', function (\Siro\Core\Request $req): \Siro\Core\Response {
+      $auth = (string) $req->header('Authorization', '');
+      $token = str_starts_with($auth, 'Bearer ') ? substr($auth, 7) : '';
+      $rows = \Siro\Core\Database::select(
+          'SELECT user_id, name FROM bench_tokens WHERE token_hash = ? LIMIT 1',
+          [hash('sha256', $token)]);
+      if ($rows === []) {
+          return \Siro\Core\Response::error('Unauthorized', 401);
+      }
+      return \Siro\Core\Response::success(
+          ['id' => (int) $rows[0]['user_id'], 'name' => $rows[0]['name']]);
+  });
+  ```
+
+- **Laravel**: `composer create-project laravel/laravel laravel-app --no-dev`,
+  `.env` with `APP_ENV=production`, `APP_DEBUG=false`, `DB_CONNECTION=sqlite`;
+  register `routes/api.php` in `bootstrap/app.php` (`api:` + `apiPrefix: ''`)
+  with the same three routes using `DB::select` / `DB::selectOne` and
+  `response()->json(...)`; auth reads `$request->bearerToken()`.
+- **Slim**: `composer require slim/slim slim/psr7` (no skeleton — Slim's
+  skeleton is unmaintained), one `public/index.php` with the same three
+  routes using PDO SQLite directly.
+
+Then run the `bench-compare.php` command from "How to Run" above, ideally
+on a quiet host (load average < 1) and with the machine otherwise idle.
+Record PHP version, resolved framework versions (from each
+`vendor/composer/installed.json`), hardware, and load with any numbers you
+publish.
+
+### Results
+
+<!-- RESULTS: filled from the first recorded run; keep raw JSON log path here. -->
 
 ---
 
