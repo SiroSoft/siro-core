@@ -227,9 +227,40 @@ Record PHP version, resolved framework versions (from each
 `vendor/composer/installed.json`), hardware, and load with any numbers you
 publish.
 
-### Results
+### Results — first recorded run (9 Dec 2026, shared VM: ordering only)
 
-<!-- RESULTS: filled from the first recorded run; keep raw JSON log path here. -->
+Environment: shared VM, 1.5 vCPU / 6 GB RAM, Ubuntu 24.04, PHP 8.4.28,
+apps on tmpfs, `php -S` single-threaded, OPcache on, 5 rounds × 8 s per
+workload, concurrency 10, rotating target order, 0 errors in every round.
+Versions resolved at install: SiroPHP skeleton v1.2.1 + sirosoft/core
+v1.6.4 (1 package in vendor, 8.2 MB); Laravel skeleton + laravel/framework
+v13.46.0 (77 packages, 46 MB); slim/slim 4.16.1 + slim/psr7 1.8.2
+(11 packages, 1.3 MB, minimal hand-wired app — no skeleton).
+Raw log: `docs/bench-logs/compare-20261209.json`.
+
+**Host load was 4.2–10.2 (1-minute average) during the run** — other
+workloads shared the VM despite serialising against the gate lock. Round
+to round variation (CV) was 12–27%, above the ~15% publishability line
+above, so **the absolute req/s below are a band from a loaded host, not a
+publishable point estimate**. What repeated in every round and workload
+was the ordering **Slim > SiroPHP > Laravel**, with per-round median
+ratios of roughly **SiroPHP ≈ 3× Laravel** (hello 3.0×, crud 3.2×,
+auth 2.9×) and **Slim ≈ 2.6–4.3× SiroPHP** (hello 4.3×, crud 2.7×,
+auth 2.6×). Slim is a dispatcher-only micro-framework and its app here
+carries no auth/ORM/tracing scaffolding; SiroPHP and Laravel ran their
+full skeletons. Re-run on a quiet host (load < 1) before quoting absolute
+numbers anywhere.
+
+| Target | hello median req/s (range, CV) | crud median req/s (range, CV) | auth median req/s (range, CV) |
+|--------|-------------------------------|------------------------------|------------------------------|
+| SiroPHP v1.2.1 / core v1.6.4 | 365 (201–432, 27%) | 278 (239–336, 12%) | 239 (205–362, 22%) |
+| Laravel v13.46.0 | 101 (66–139, 27%) | 90 (81–132, 19%) | 110 (63–125, 23%) |
+| Slim 4.16.1 | 1,481 (903–1,791, 22%) | 756 (548–973, 19%) | 534 (461–902, 26%) |
+
+Median p50 latency at concurrency 10 (queueing-inflated, single-threaded
+server): hello SiroPHP 20.7 ms / Laravel 95.0 ms / Slim 3.8 ms; crud
+23.5 / 82.6 / 7.9 ms; auth 26.5 / 83.3 / 8.6 ms. Per-round numbers,
+statuses and load averages are in the JSON log.
 
 ---
 
