@@ -138,7 +138,7 @@ function benchWaitReady(string $url, float $timeoutSeconds): bool
 /**
  * Drive one workload for $durationSeconds at $concurrency in flight.
  *
- * @param array<string, string> $headers
+ * @param array<int, string> $headers list of "Name: value" header lines
  * @return array{count: int, errors: int, statuses: array<int, int>, latencies: array<int, float>, elapsed: float}
  */
 function benchRunWorkload(string $url, array $headers, int $durationSeconds, int $concurrency): array
