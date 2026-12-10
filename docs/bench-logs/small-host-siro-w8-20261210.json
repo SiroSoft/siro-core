@@ -1,0 +1,66 @@
+{
+    "tool": "scripts/bench-small-host.php",
+    "date": "2026-12-10T12:58:59+00:00",
+    "php": "8.4.28",
+    "os": "Linux 7.0.0-56-generic",
+    "method": "php -S pinned to 1 CPU via taskset (when available), PHP_CLI_SERVER_WORKERS workers, OPcache on (64MiB), memory_limit per worker; RAM peak = sampled RSS of server process tree (not cgroup-capped); mixed workload 60% crud / 30% auth-me / 10% login bcrypt cost 10, deterministic pattern, 3s warmup per target-round",
+    "workers": 8,
+    "duration_seconds": 30,
+    "rounds": 1,
+    "concurrency": 20,
+    "server_cpu_pin": "0",
+    "memory_limit_per_worker": "128M",
+    "targets": [
+        {
+            "name": "siro",
+            "docroot": "/home/hatch/workspace/framework-review/work/v2.0.0/framework-full-audit-2026-12-03/lane-b/apps/siro/public"
+        }
+    ],
+    "results": {
+        "siro": [
+            {
+                "elapsed_seconds": 30.55,
+                "requests": 1717,
+                "req_per_second": 56.21,
+                "errors": 0,
+                "statuses": {
+                    "200": 1717
+                },
+                "peak_rss_bytes": 227442688,
+                "per_class": {
+                    "crud": {
+                        "count": 1031,
+                        "p50_ms": 105.25,
+                        "p95_ms": 1331.62
+                    },
+                    "me": {
+                        "count": 515,
+                        "p50_ms": 105.95,
+                        "p95_ms": 1396.67
+                    },
+                    "login": {
+                        "count": 171,
+                        "p50_ms": 1364,
+                        "p95_ms": 1472.98
+                    },
+                    "all": {
+                        "count": 1717,
+                        "p50_ms": 107.76,
+                        "p95_ms": 1397.1
+                    }
+                },
+                "round": 1,
+                "load_before": 2.75634765625,
+                "load_after": 1.73193359375
+            }
+        ]
+    },
+    "summary": {
+        "siro": {
+            "median_req_per_second": 56.21,
+            "peak_rss_bytes": 227442688,
+            "fits_512mb": true,
+            "rounds": 1
+        }
+    }
+}
