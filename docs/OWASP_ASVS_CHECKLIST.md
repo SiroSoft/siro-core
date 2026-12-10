@@ -7,6 +7,16 @@ sidebar_label: O WA SP A SV S C HE CK LI ST
 
 # OWASP ASVS Level 2 Checklist — Siro Core
 
+> **Status (2026-12-10): internal working checklist, not an ASVS assessment.**
+> This is a simplified, self-selected subset of controls inspired by OWASP
+> ASVS Level 2 — it does not use the official ASVS requirement numbering,
+> does not cover every applicable ASVS requirement, several rows have no
+> recorded evidence, and it has not been independently verified. It must
+> not be quoted as an ASVS compliance percentage or certification. A public
+> percentage will only be published with the ASVS version, the full list of
+> applicable requirements, evidence or tests per requirement, and the
+> assessment date. See `SECURITY.md` for the current security policy.
+
 ## V2: Authentication (14 checks)
 
 | # | Requirement | Status | Evidence |
@@ -99,5 +109,6 @@ sidebar_label: O WA SP A SV S C HE CK LI ST
 
 ---
 
-**Total: 50 checks — 45 ✅ PASS, 5 ⚠️ PARTIAL**
-**Compliance: 90% (target ASVS L2 = 85%)**
+**Total: 50 internal checks — 45 marked ✅, 5 marked ⚠️ (self-assessed,
+evidence incomplete; see status note at the top). No ASVS compliance
+percentage is claimed.**
