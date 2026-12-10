@@ -11,6 +11,16 @@ against v0.41.x continues to work unchanged.
 
 ---
 
+## v1.6.4 → v1.6.5 (unreleased — awaiting tag decision)
+
+Packaging and documentation only — no stable public API signature
+changes, **no breaking changes**, no runtime behaviour changes. The
+Packagist dist shrinks (export-ignore, #139): if your tooling read
+`tests/` or `docs/` from inside `vendor/sirosoft/core`, point it at the
+GitHub repository instead.
+
+---
+
 ## v1.6.3 → v1.6.4 (2026-12-05)
 
 Behaviour fixes and small additive features only — no stable public API

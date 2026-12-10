@@ -1,5 +1,16 @@
 # Changelog — siro-core
 
+## v1.6.5 (unreleased — awaiting tag decision)
+
+Patch release: packaging + measurement, backported from main (PRs #139–#143). **No breaking changes**, no runtime behaviour changes. This branch does NOT contain the v2.0.0 breaking changes from main.
+
+### Changed
+- `.gitattributes` export-ignore (#139): Packagist dist no longer ships tests/docs/dev tooling — effective from this release; dist size to be re-measured after tagging.
+- `llms.txt` refreshed for v1.6.4 facts (#140); `SECURITY.md` rewritten honestly, undated ASVS percentage withdrawn (#142).
+
+### Added
+- Reproducible benchmarks: `bench:compare` cross-framework harness (#141), `bench:light` fresh-install size measurement and `bench:small-host` 1-CPU mixed-workload bench (#143), raw logs in `docs/bench-logs/`, tuning guide `docs/SMALL-HOSTING.md`. No ranking claimed (see BENCHMARK.md caveats).
+
 ## v1.6.4 (2026-12-05)
 
 Patch release: validator rule aliases (#134) and DX fixes from the 1.6.3 dogfood (#135, #136), backported from main (PRs #137, #138). **No breaking changes** — no stable public API signature changes; code written against v1.6.3 continues to work unchanged. This branch does NOT contain the v2.0.0 breaking changes from main (Gate `before()` hook signature, `select()`/`groupBy()` function-like-string rejection).
