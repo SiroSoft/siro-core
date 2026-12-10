@@ -9,7 +9,8 @@ practices; report skeleton-specific issues the same way.
 | Version | Security fixes |
 | ------- | -------------- |
 | 1.6.x (latest) | ✅ |
-| < 1.6 | ❌ — please upgrade |
+| 1.5.x | ❌ — please upgrade |
+| < 1.5 | ❌ — please upgrade |
 
 Only the latest minor line receives security fixes. If you are on an older
 line, upgrade to the latest 1.6.x release first; if the issue still
