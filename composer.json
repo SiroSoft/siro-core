@@ -67,6 +67,8 @@
         "test:benchmark": "@php benchmark.php",
         "bench:http": "@php scripts/bench-http.php",
         "bench:compare": "@php scripts/bench-compare.php",
+        "bench:light": "@php scripts/bench-light.php",
+        "bench:small-host": "@php scripts/bench-small-host.php",
         "benchmark:ci": "@php scripts/benchmark-ci.php",
         "test:fuzz": "@php scripts/fuzz.php",
         "test:chaos": "@php scripts/chaos-test.php",

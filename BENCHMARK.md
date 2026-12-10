@@ -345,3 +345,66 @@ php benchmark.php --json
 #    All benchmarks use the same methodology:
 #    Warmup→10 iters, Measure→N iters, report avg/min/max
 ```
+
+---
+
+## Lightweight measurement (how small) — 10 Dec 2026
+
+`scripts/bench-light.php` (`composer bench:light`) fresh-installs each
+target with identical flags (`create-project --no-dev --prefer-dist`,
+then `install --no-dev --optimize-autoloader`) and measures direct
+runtime dependencies, total vendor packages, vendor bytes, the framework
+package's Packagist dist size (archive downloaded and measured), and
+`php -S` single-worker RSS idle / after 50 probe requests. A target that
+fails to install is recorded as not measured, never dropped. Symfony
+Flex recipes need Composer plugins: on root containers the script sets
+`COMPOSER_ALLOW_SUPERUSER=1`, otherwise the Symfony/API Platform
+skeletons silently install as empty shells.
+
+First recorded run (PHP 8.4.28, versions as resolved 10 Dec 2026;
+raw log `docs/bench-logs/light-20261210-124804.json`):
+
+| App | Direct deps | Packages | Vendor | Framework dist | RSS after probe |
+|---|---:|---:|---:|---:|---:|
+| SiroPHP (skeleton + core v1.6.4) | 1 | 1 | 6.1 MiB | 1.76 MiB | 40.5 MiB |
+| Laravel (framework v13.46.0) | 2 | 77 | 28.0 MiB | 2.41 MiB | 59.3 MiB |
+| Slim 4.16.1 (hand-wired, no skeleton) | 2 | 11 | 0.7 MiB | 0.07 MiB | 37.1 MiB |
+| Symfony skeleton (framework-bundle v8.2.1) | 6 | 32 | 8.1 MiB | 0.22 MiB (bundle only) | 43.9 MiB |
+| API Platform (skeleton + core v5.0.13) | 7 | 45 | 27.4 MiB | 4.97 MiB | 50.7 MiB |
+| Yii 3 (yiisoft/app 1.4.0) | 29 | 64 | 5.8 MiB | 0.09 MiB (app template) | 43.7 MiB |
+
+Caveats: core v1.6.4 dist still contains tests/docs (export-ignore
+landed in #139, effective from the next release — re-measure dist after
+that release); Symfony/Yii dist rows are single packages, not whole
+frameworks; probe RSS is the default route, not a CRUD workload.
+
+## Small-hosting bench (1 CPU, mixed workload) — 10 Dec 2026
+
+`scripts/bench-small-host.php` (`composer bench:small-host`) pins each
+app's `php -S` server to 1 CPU via taskset with N forked workers
+(php-fpm-pool analogue; RAM is sampled peak RSS of the process tree,
+not cgroup-capped — no docker/cgroup was available on the bench host),
+and drives a locked mixed workload: 60% `GET /bench/products` (20 rows
+SQLite), 30% `GET /bench/me` (bearer SHA-256 lookup), 10%
+`POST /bench/login` (bcrypt cost 10 `password_verify`), concurrency 20.
+Pin the driver to a different CPU (`taskset -c 1 php ...`). Route code
+is the cross-framework code above plus a login route doing the same
+`bench_users` lookup + `password_verify` in every app.
+
+First recorded run: 4 workers, 2 rounds × 60 s, rotating order, 0
+errors, host load 2.2–6.4 (shared VM — ordering/ratios only, absolute
+req/s is not production capacity). Raw log
+`docs/bench-logs/small-host-20261210-125743.json`; SiroPHP worker/debug
+variants in `small-host-siro-{w2,w8,debug}-20261210.json`. Tuning guide
+derived from these runs: `docs/SMALL-HOSTING.md`.
+
+| App | Median req/s | p50 range | p95 range | Peak RSS |
+|---|---:|---:|---:|---:|
+| Slim 4.16.1 | 70.2 | 86–96 ms | 819–826 ms | 124 MiB |
+| Symfony 8.2.1 | 63.1 | 151–212 ms | 855–980 ms | 139 MiB |
+| SiroPHP core v1.6.4 | 61.2 | 199–206 ms | 913–928 ms | 130 MiB |
+| Laravel v13.46.0 | 41.6 | 360–361 ms | 1099–1108 ms | 191 MiB |
+
+API Platform and Yii 3 small-host throughput: **not measured yet**
+(size/RAM measured above). No ranking is claimed until the full set is
+measured under the same conditions on a quieter host.
