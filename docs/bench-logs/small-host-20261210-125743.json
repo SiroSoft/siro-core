@@ -1,0 +1,347 @@
+{
+    "tool": "scripts/bench-small-host.php",
+    "date": "2026-12-10T12:57:43+00:00",
+    "php": "8.4.28",
+    "os": "Linux 7.0.0-56-generic",
+    "method": "php -S pinned to 1 CPU via taskset (when available), PHP_CLI_SERVER_WORKERS workers, OPcache on (64MiB), memory_limit per worker; RAM peak = sampled RSS of server process tree (not cgroup-capped); mixed workload 60% crud / 30% auth-me / 10% login bcrypt cost 10, deterministic pattern, 3s warmup per target-round",
+    "workers": 4,
+    "duration_seconds": 60,
+    "rounds": 2,
+    "concurrency": 20,
+    "server_cpu_pin": "0",
+    "memory_limit_per_worker": "128M",
+    "targets": [
+        {
+            "name": "siro",
+            "docroot": "/home/hatch/workspace/framework-review/work/v2.0.0/framework-full-audit-2026-12-03/lane-b/apps/siro/public"
+        },
+        {
+            "name": "laravel",
+            "docroot": "/home/hatch/workspace/framework-review/work/v2.0.0/framework-full-audit-2026-12-03/lane-b/apps/laravel/public"
+        },
+        {
+            "name": "slim",
+            "docroot": "/home/hatch/workspace/framework-review/work/v2.0.0/framework-full-audit-2026-12-03/lane-b/apps/slim/public"
+        },
+        {
+            "name": "symfony",
+            "docroot": "/home/hatch/workspace/framework-review/work/v2.0.0/framework-full-audit-2026-12-03/lane-b/apps/symfony/public"
+        }
+    ],
+    "results": {
+        "siro": [
+            {
+                "elapsed_seconds": 60.28,
+                "requests": 3655,
+                "req_per_second": 60.63,
+                "errors": 0,
+                "statuses": {
+                    "200": 3655
+                },
+                "peak_rss_bytes": 135639040,
+                "per_class": {
+                    "crud": {
+                        "count": 2194,
+                        "p50_ms": 193.24,
+                        "p95_ms": 892.13
+                    },
+                    "me": {
+                        "count": 1096,
+                        "p50_ms": 193.13,
+                        "p95_ms": 887.75
+                    },
+                    "login": {
+                        "count": 365,
+                        "p50_ms": 889.89,
+                        "p95_ms": 1033.97
+                    },
+                    "all": {
+                        "count": 3655,
+                        "p50_ms": 199.46,
+                        "p95_ms": 912.6
+                    }
+                },
+                "round": 1,
+                "load_before": 2.15771484375,
+                "load_after": 2.2421875
+            },
+            {
+                "elapsed_seconds": 60.61,
+                "requests": 3742,
+                "req_per_second": 61.74,
+                "errors": 0,
+                "statuses": {
+                    "200": 3742
+                },
+                "peak_rss_bytes": 136355840,
+                "per_class": {
+                    "crud": {
+                        "count": 2246,
+                        "p50_ms": 199.32,
+                        "p95_ms": 899.89
+                    },
+                    "me": {
+                        "count": 1122,
+                        "p50_ms": 202.32,
+                        "p95_ms": 895.63
+                    },
+                    "login": {
+                        "count": 374,
+                        "p50_ms": 889.54,
+                        "p95_ms": 1003.73
+                    },
+                    "all": {
+                        "count": 3742,
+                        "p50_ms": 206.44,
+                        "p95_ms": 927.57
+                    }
+                },
+                "round": 2,
+                "load_before": 5.970703125,
+                "load_after": 5.21240234375
+            }
+        ],
+        "laravel": [
+            {
+                "elapsed_seconds": 60.53,
+                "requests": 2462,
+                "req_per_second": 40.68,
+                "errors": 0,
+                "statuses": {
+                    "200": 2462
+                },
+                "peak_rss_bytes": 200429568,
+                "per_class": {
+                    "crud": {
+                        "count": 1478,
+                        "p50_ms": 348.15,
+                        "p95_ms": 1033.38
+                    },
+                    "me": {
+                        "count": 738,
+                        "p50_ms": 363.57,
+                        "p95_ms": 1089.69
+                    },
+                    "login": {
+                        "count": 246,
+                        "p50_ms": 1058.51,
+                        "p95_ms": 1168.27
+                    },
+                    "all": {
+                        "count": 2462,
+                        "p50_ms": 361.07,
+                        "p95_ms": 1098.71
+                    }
+                },
+                "round": 1,
+                "load_before": 2.2421875,
+                "load_after": 0.88916015625
+            },
+            {
+                "elapsed_seconds": 60.59,
+                "requests": 2582,
+                "req_per_second": 42.61,
+                "errors": 0,
+                "statuses": {
+                    "200": 2582
+                },
+                "peak_rss_bytes": 200491008,
+                "per_class": {
+                    "crud": {
+                        "count": 1550,
+                        "p50_ms": 341.07,
+                        "p95_ms": 1035.33
+                    },
+                    "me": {
+                        "count": 774,
+                        "p50_ms": 358.48,
+                        "p95_ms": 1096.31
+                    },
+                    "login": {
+                        "count": 258,
+                        "p50_ms": 1049.62,
+                        "p95_ms": 1203.38
+                    },
+                    "all": {
+                        "count": 2582,
+                        "p50_ms": 359.81,
+                        "p95_ms": 1108.06
+                    }
+                },
+                "round": 2,
+                "load_before": 5.97509765625,
+                "load_after": 6.4248046875
+            }
+        ],
+        "slim": [
+            {
+                "elapsed_seconds": 60.71,
+                "requests": 4199,
+                "req_per_second": 69.16,
+                "errors": 0,
+                "statuses": {
+                    "200": 4199
+                },
+                "peak_rss_bytes": 130031616,
+                "per_class": {
+                    "crud": {
+                        "count": 2520,
+                        "p50_ms": 81.91,
+                        "p95_ms": 796.06
+                    },
+                    "me": {
+                        "count": 1259,
+                        "p50_ms": 73.59,
+                        "p95_ms": 609.36
+                    },
+                    "login": {
+                        "count": 420,
+                        "p50_ms": 771.04,
+                        "p95_ms": 1287.46
+                    },
+                    "all": {
+                        "count": 4199,
+                        "p50_ms": 86.02,
+                        "p95_ms": 826.23
+                    }
+                },
+                "round": 1,
+                "load_before": 0.88916015625,
+                "load_after": 3.0498046875
+            },
+            {
+                "elapsed_seconds": 60.65,
+                "requests": 4324,
+                "req_per_second": 71.29,
+                "errors": 0,
+                "statuses": {
+                    "200": 4324
+                },
+                "peak_rss_bytes": 127655936,
+                "per_class": {
+                    "crud": {
+                        "count": 2595,
+                        "p50_ms": 89.6,
+                        "p95_ms": 795.84
+                    },
+                    "me": {
+                        "count": 1297,
+                        "p50_ms": 79.15,
+                        "p95_ms": 589.13
+                    },
+                    "login": {
+                        "count": 432,
+                        "p50_ms": 775.54,
+                        "p95_ms": 1264.74
+                    },
+                    "all": {
+                        "count": 4324,
+                        "p50_ms": 95.91,
+                        "p95_ms": 818.55
+                    }
+                },
+                "round": 2,
+                "load_before": 6.4248046875,
+                "load_after": 6.42578125
+            }
+        ],
+        "symfony": [
+            {
+                "elapsed_seconds": 60.39,
+                "requests": 3445,
+                "req_per_second": 57.05,
+                "errors": 0,
+                "statuses": {
+                    "200": 3445
+                },
+                "peak_rss_bytes": 146034688,
+                "per_class": {
+                    "crud": {
+                        "count": 2068,
+                        "p50_ms": 203.92,
+                        "p95_ms": 953.55
+                    },
+                    "me": {
+                        "count": 1033,
+                        "p50_ms": 193.21,
+                        "p95_ms": 615.58
+                    },
+                    "login": {
+                        "count": 344,
+                        "p50_ms": 916.97,
+                        "p95_ms": 1133.33
+                    },
+                    "all": {
+                        "count": 3445,
+                        "p50_ms": 212.16,
+                        "p95_ms": 980.39
+                    }
+                },
+                "round": 1,
+                "load_before": 3.0498046875,
+                "load_after": 5.97509765625
+            },
+            {
+                "elapsed_seconds": 60.54,
+                "requests": 4181,
+                "req_per_second": 69.06,
+                "errors": 0,
+                "statuses": {
+                    "200": 4181
+                },
+                "peak_rss_bytes": 145461248,
+                "per_class": {
+                    "crud": {
+                        "count": 2509,
+                        "p50_ms": 143.35,
+                        "p95_ms": 817.63
+                    },
+                    "me": {
+                        "count": 1254,
+                        "p50_ms": 128.27,
+                        "p95_ms": 534.48
+                    },
+                    "login": {
+                        "count": 418,
+                        "p50_ms": 797.62,
+                        "p95_ms": 1081.11
+                    },
+                    "all": {
+                        "count": 4181,
+                        "p50_ms": 150.75,
+                        "p95_ms": 855.32
+                    }
+                },
+                "round": 2,
+                "load_before": 6.42578125,
+                "load_after": 5.970703125
+            }
+        ]
+    },
+    "summary": {
+        "siro": {
+            "median_req_per_second": 61.19,
+            "peak_rss_bytes": 136355840,
+            "fits_512mb": true,
+            "rounds": 2
+        },
+        "laravel": {
+            "median_req_per_second": 41.64,
+            "peak_rss_bytes": 200491008,
+            "fits_512mb": true,
+            "rounds": 2
+        },
+        "slim": {
+            "median_req_per_second": 70.23,
+            "peak_rss_bytes": 130031616,
+            "fits_512mb": true,
+            "rounds": 2
+        },
+        "symfony": {
+            "median_req_per_second": 63.06,
+            "peak_rss_bytes": 146034688,
+            "fits_512mb": true,
+            "rounds": 2
+        }
+    }
+}
