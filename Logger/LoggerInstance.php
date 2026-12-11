@@ -661,15 +661,19 @@ final class LoggerInstance implements LoggerInterface
         if (preg_match('/^[A-Z][a-z]+(?:[A-Z][a-z]+|[0-9]+)+$/', $core)) {
             return false;
         }
-        if (preg_match('/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/', $core)
-            || preg_match('/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/', $core)) {
+        if (
+            preg_match('/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/', $core)
+            || preg_match('/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/', $core)
+        ) {
             // …unless a segment itself looks like a random token chunk
             // (letter+digit mix of 8+), e.g. sk_live_<random>.
             foreach (explode('_', $core) as $segment) {
-                if (strlen($segment) >= 8
+                if (
+                    strlen($segment) >= 8
                     && preg_match('/[A-Za-z]/', $segment)
                     && preg_match('/[0-9]/', $segment)
-                    && !preg_match('/^[a-z]+[0-9]{1,4}$/', $segment)) {
+                    && !preg_match('/^[a-z]+[0-9]{1,4}$/', $segment)
+                ) {
                     return true;
                 }
             }
@@ -933,8 +937,10 @@ final class LoggerInstance implements LoggerInterface
     {
         $decoded = urldecode($segment);
         // Keep a short file extension readable: <token>.pdf → [REDACTED].pdf
-        if (preg_match('/^(.+)\.([A-Za-z0-9]{1,5})$/', $decoded, $m)
-            && $this->redactFreeText($m[1], true) !== $m[1]) {
+        if (
+            preg_match('/^(.+)\.([A-Za-z0-9]{1,5})$/', $decoded, $m)
+            && $this->redactFreeText($m[1], true) !== $m[1]
+        ) {
             return '[REDACTED].' . $m[2];
         }
         $clean = $this->redactFreeText($decoded, true);
