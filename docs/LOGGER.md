@@ -190,21 +190,30 @@ storage/logs/
 
 The logger automatically redacts sensitive data using regex patterns. The following are caught:
 
-- **Headers:** `authorization`, `cookie`, `x-api-key`, `api-key`, `apikey`, `x-csrf-token`, `session-id`, `session_id`, `sessionid`
+- **Headers:** token-based — `authorization`, `cookie`, `set-cookie`, `secret`, `token`, `key`, `password`, `auth`, `bearer`, `credential`, `private`, `signature`, `session`, `otp` (so `X-Custom-Secret`, `X-Auth-Token` and `X-Webhook-Signature` are caught too; `Idempotency-Key` is kept for correlation)
 - **Body fields:** `password`, `passwd`, `pass`, `token`, `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `secretkey`, `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`, `credit_card`, `credit-card`, `card_number`, `cvv`, `pin`, `ssn`, `passport`, `session_id`, `sessionid`
 - **Query params:** `password`, `passwd`, `pass`, `token`, `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `secretkey`, `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`, `credit_card`, `credit-card`, `card_number`, `cvv`, `pin`, `ssn`, `passport`, `session_id`, `sessionid`, `code`
 - **Credit card numbers:** any 13-19 digit sequence → `[REDACTED-CARD]`
 - **JSON patterns:** all of the above matched inside JSON strings
 - **Key-value patterns:** `password=secret123`, `Authorization: Bearer xyz`, `Authorization: Basic xyz`, `api_key=xyz`, etc.
 
-**Scope — redaction is per path, not blanket.** `debug()` and `security()`
-contexts are recursively redacted, and `error()` / `warning()` messages are
-pattern-redacted. `request()` / `slowRequest()` write the URL path as-is
-except that sensitive *query-string values* (the "Query params" list above —
-the same list `trace()` uses for `query_params`) are replaced with
-`[REDACTED]`; the same redaction applies to `#fragment` key=value pairs and
-to `;`-separated params. A secret embedded in a path *segment* (not a
-key=value pair) is not redacted, so do not put secrets in URL paths.
+**Scope — every trace/log surface passes the gate.** `trace()` runs the
+whole payload through `Logger::sanitizeTraceData()` (field-aware: path,
+user agent, headers, bodies, query params, exception, SQL, outbound
+calls, plus a recursive safety net for custom fields), and CLI readers
+(`log:trace`, `log:replay`, `log:export`, `log:tail`, `log:top`,
+`debug:last`, `api:why`, `db:why`) re-redact stored traces on display,
+so traces written by older versions do not re-leak. `debug()` and
+`security()` contexts are recursively redacted, and `error()` /
+`warning()` messages are pattern-redacted. On top of key-context
+patterns, a **token-shaped detector** catches bare secrets with no
+`key=` context — long letter+digit mixes and JWTs — in URL path
+segments, exception messages, SQL literals, user agents and
+neutral-key body echoes. Identifier-shaped values survive for
+debugging: slugs (`hello-world-2026`), numeric ids, UUIDs, CamelCase
+class names and snake_case names are not redacted. A short or
+word-shaped secret with no sensitive key around it still cannot be
+recognised, so do not put secrets in URL paths.
 `request()` also sanitizes the client IP, trace ID and user agent. Free-text
 `Authorization: <scheme> <credentials>` is redacted as one value for any
 scheme (`Bearer`, `Basic`, `Digest`, … — `Authorization: Bearer [REDACTED]`),
@@ -293,7 +302,7 @@ Each trace JSON includes:
 - `outbound_http` only captures requests made through `Siro\Core\Http`. Native cURL/Guzzle calls are not captured.
 - `queue_jobs` includes `_source_trace_id` for correlating async work back to the originating request.
 - Sensitive headers and body fields are automatically redacted.
-- Redaction covers `request_headers`, `request_body`, `response_body` and `query_params` only. Other trace fields (e.g. a `path` or `url` that itself embeds a query string) are written as-is — do not put credentials there. Object values inside `debug()`/`security()` contexts are not introspected; pass secrets as arrays or scalars under sensitive keys.
+- Redaction covers every trace field, including `path`/`url` (query, fragment, matrix params, userinfo and token-shaped segments), `exception.message`, `queries[].sql` (token-shaped literals and sensitive-column comparisons; bindings are dropped), `outbound_http` and custom fields. Object values inside `debug()`/`security()` contexts are not introspected; pass secrets as arrays or scalars under sensitive keys.
 
 ### CLI: Trace Listing & Replay
 

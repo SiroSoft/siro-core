@@ -75,20 +75,19 @@ final class TraceData
     /** @param array<string, string> $headers */
     public static function setRequestHeaders(array $headers): void
     {
-        $sanitized = [];
         foreach ($headers as $key => $value) {
             $lk = strtolower($key);
             if ($lk === 'authorization') {
-                self::$authHeader = substr($value, 0, 15) . '...[REDACTED]';
-                $sanitized[$key] = '[REDACTED]';
+                // No credential prefix: even substr($value, 0, 15) is a
+                // partial leak (canary gate 2026-12-11).
+                self::$authHeader = '[REDACTED]';
             } elseif ($lk === 'content-type') {
                 self::$contentType = $value;
-                $sanitized[$key] = $value;
-            } else {
-                $sanitized[$key] = $value;
             }
         }
-        self::$requestHeaders = $sanitized;
+        // Same token-based header rules as the trace writer, applied at
+        // capture time so no consumer of getAll() sees raw secrets.
+        self::$requestHeaders = \Siro\Core\Logger::sanitizeHeaders($headers);
     }
 
     public static function setException(string $class, string $message): void

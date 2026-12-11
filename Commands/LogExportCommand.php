@@ -84,6 +84,8 @@ final class LogExportCommand implements \Siro\Core\Commands\CommandInterface
             if (!is_array($data)) {
                 continue;
             }
+            /** @var array<string, mixed> $data */
+            $data = $this->sanitizeTrace($data);
 
             $dataStatusVal = $data['status'] ?? 0;
             $dataStatus = is_numeric($dataStatusVal) ? (int) $dataStatusVal : 0;
@@ -154,6 +156,8 @@ final class LogExportCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('Invalid trace file.');
             return 1;
         }
+        /** @var array<string, mixed> $data */
+        $data = $this->sanitizeTrace($data);
 
         $method = $this->safeStr($data['method'] ?? 'GET');
         $path = $this->safeStr($data['path'] ?? '/');

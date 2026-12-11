@@ -98,6 +98,32 @@ final class Logger
     {
         return self::getInstance()->sanitizeJsonBody($json);
     }
+    /**
+     * Field-aware redaction of a whole trace payload. Used by trace()
+     * before writing and by CLI readers before displaying a stored
+     * trace, so old trace files do not re-leak on output. Not part of
+     * LoggerInterface (adding interface methods would break custom
+     * implementations in a patch release); custom loggers without it
+     * get the payload back unchanged.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    public static function sanitizeTraceData(array $data): array
+    {
+        $instance = self::getInstance();
+        return $instance instanceof LoggerInstance ? $instance->sanitizeTraceData($data) : $data;
+    }
+    public static function sanitizeSql(string $sql): string
+    {
+        $instance = self::getInstance();
+        return $instance instanceof LoggerInstance ? $instance->sanitizeSql($sql) : $sql;
+    }
+    public static function sanitizeUrl(string $url): string
+    {
+        $instance = self::getInstance();
+        return $instance instanceof LoggerInstance ? $instance->sanitizeUrl($url) : $url;
+    }
     public static function escapeLog(string $message): string
     {
         return self::getInstance()->escapeLog($message);

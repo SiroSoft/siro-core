@@ -55,6 +55,8 @@ final class DebugLastCommand implements \Siro\Core\Commands\CommandInterface
             return 1;
         }
         /** @var array<string, mixed> $data */
+        $data = $this->sanitizeTrace($data);
+        /** @var array<string, mixed> $data */
         $traceId = basename($latest, '.json');
         $method = $this->safeStr($data['method'] ?? 'GET');
         $path = $this->safeStr($data['path'] ?? '/');

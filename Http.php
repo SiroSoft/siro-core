@@ -854,7 +854,9 @@ final class Http
     }
 
     /**
-     * Sanitize URL for trace storage: strip query params, keep scheme+host+path.
+     * Sanitize URL for trace storage: strip query params and userinfo,
+     * keep scheme+host+path with token-shaped path segments redacted
+     * (canary gate 2026-12-11: outbound path segment leaked).
      */
     private static function sanitizeUrl(string $url): string
     {
@@ -866,7 +868,7 @@ final class Http
         $host = $parsed['host'] ?? '';
         $port = isset($parsed['port']) ? ':' . $parsed['port'] : '';
         $path = $parsed['path'] ?? '/';
-        return $scheme . '://' . $host . $port . $path;
+        return Logger::sanitizeUrl($scheme . '://' . $host . $port . $path);
     }
 
     /**

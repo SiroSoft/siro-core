@@ -39,6 +39,8 @@ final class LogTopCommand implements \Siro\Core\Commands\CommandInterface
             if (!is_array($data)) {
                 continue;
             }
+            /** @var array<string, mixed> $data */
+            $data = $this->sanitizeTrace($data);
 
             $key = strtoupper($this->safeStr($data['method'] ?? 'GET')) . ' ' . $this->safeStr($data['path'] ?? '/');
             $timeMsVal = $data['time_ms'] ?? 0;
