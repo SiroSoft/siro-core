@@ -8,7 +8,7 @@ Siro is a zero-dependency PHP micro-framework for building APIs.
 - Requires PHP >= 8.4.1; runtime deps are PHP extensions only
   (ext-pdo, ext-json, ext-mbstring, ext-curl, ext-openssl, ext-fileinfo)
 - Namespace: `Siro\Core\`
-- 23,353 tests / 45,445 assertions passing (release/1.6.5 gate, 11 Dec 2026), PHPStan level max (0 errors)
+- 23,357 tests / 45,648 assertions passing (release/1.6.5 gate, 11 Dec 2026), PHPStan level max (0 errors)
 - Skeleton app: `composer create-project sirosoft/api`
 
 ## Key Classes
