@@ -378,6 +378,27 @@ trait CommandSupport
             'traces';
     }
 
+    /**
+     * Re-redact a stored trace before any CLI display/export/replay use.
+     * Traces written before the 2026-12-11 canary fix can contain raw
+     * secrets in path segments, exception messages, SQL literals, user
+     * agents, custom headers and neutral-key bodies; reading them back
+     * must not re-leak what the writer now redacts.
+     *
+     * @param array<mixed, mixed> $data
+     * @return array<string, mixed>
+     */
+    protected function sanitizeTrace(array $data): array
+    {
+        $stringKeyed = [];
+        foreach ($data as $key => $value) {
+            if (is_string($key)) {
+                $stringKeyed[$key] = $value;
+            }
+        }
+        return \Siro\Core\Logger::sanitizeTraceData($stringKeyed);
+    }
+
     // ── Post-v1.6.1 CLI lane helpers ──────────────────────────────────
 
     /**

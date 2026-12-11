@@ -50,6 +50,8 @@ final class FixCommand implements \Siro\Core\Commands\CommandInterface
                 $this->write('  ⚠ Invalid trace file.');
                 return 1;
             }
+            /** @var array<string, mixed> $data */
+            $data = $this->sanitizeTrace($data);
             $method = $this->safeStr($data['method'] ?? 'GET');
             $host = $this->safeStr($data['host'] ?? 'localhost:8080');
             $path = $this->safeStr($data['path'] ?? '/');

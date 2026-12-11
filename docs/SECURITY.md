@@ -385,23 +385,23 @@ $safePath = Storage::localPath($userProvidedPath);
 
 ## Logger Sanitization
 
-The logger redacts sensitive data before writing to disk, **per path** (not
-blanket — see the scope below):
+The logger redacts sensitive data before writing to disk, on **every**
+trace/log surface:
 
 - `error()` / `warning()` / `debug()` / `security()`: the message is run
-  through the pattern redaction, and `debug()` / `security()` contexts are
-  recursively redacted by key.
-- `trace()`: request/response headers, JSON and form-encoded bodies, and
-  `query_params` are redacted by key.
-- `request()` / `slowRequest()`: the URL path is written as-is **except**
-  that sensitive query-string values (`password`, `passwd`, `pass`, `token`,
-  `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `secretkey`,
-  `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`,
-  `credit_card`, `credit-card`, `card_number`, `cvv`, `pin`, `ssn`,
-  `passport`, `session_id`, `sessionid`, `code`) are replaced with
-  `[REDACTED]`. The same redaction applies to `#fragment` key=value pairs
-  and to `;`-separated params. A secret embedded in a path *segment* (not a
-  query value) is not redacted — do not put secrets in URL paths.
+  through key-context patterns plus a token-shaped detector (bare long
+  letter+digit secrets and JWTs), and `debug()` / `security()` contexts
+  are recursively redacted by key and by value shape.
+- `trace()`: the whole payload passes `Logger::sanitizeTraceData()` —
+  path, user agent, headers (token-based, so `X-Custom-Secret` counts),
+  JSON/form/XML bodies, `query_params`, exception message, SQL literals
+  (bindings dropped), outbound calls and custom fields. CLI readers
+  re-redact stored traces on display/export/replay.
+- `request()` / `slowRequest()`: sensitive query/fragment/matrix values
+  are replaced with `[REDACTED]`, and token-shaped path *segments* are
+  redacted too. Ordinary slugs, numeric ids and UUIDs survive. A short
+  or word-shaped secret with no sensitive key around it cannot be
+  recognised — do not put secrets in URL paths.
 - Free-text `Authorization: <scheme> <credentials>` is redacted as one value
   for any scheme (`Bearer`, `Basic`, `Digest`, …) — `Authorization: Bearer
   [REDACTED]`. `Cookie: … session=…` values and space-separated forms such
@@ -413,7 +413,7 @@ blanket — see the scope below):
 | Category | Fields |
 |---|---|
 | Body | `password`, `token`, `otp`, `secret`, `credit_card`, `card_number`, `cvv`, `pin`, `ssn`, `passport` |
-| Headers | `authorization`, `cookie`, `x-api-key`, `x-csrf-token`, `session-id` |
+| Headers | token-based: `authorization`, `cookie`, `set-cookie`, `secret`, `token`, `key`, `password`, `auth`, `bearer`, `credential`, `private`, `signature`, `session`, `otp` |
 | Query | `password`, `passwd`, `pass`, `token`, `access_token`, `refresh_token`, `otp`, `secret`, `secret_key`, `secretkey`, `api_key`, `apikey`, `api-key`, `key`, `auth`, `authorization`, `bearer`, `credit_card`, `credit-card`, `card_number`, `cvv`, `pin`, `ssn`, `passport`, `session_id`, `sessionid`, `code` |
 
 ### Methods

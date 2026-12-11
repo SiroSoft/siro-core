@@ -75,14 +75,18 @@ not a substitute for reviewing your own application:
   (`Middleware/CsrfMiddleware.php`, `Middleware/CspMiddleware.php`).
   They are opt-in per route/app — enabling them is part of deploying
   securely.
-- **Trace/log redaction:** request traces redact the `Authorization`
-  header, auth header and cookies, and recursively redact sensitive body
-  keys (`password`, `token`, `secret`, `api_key`, `access_token`,
-  `refresh_token`, `session_id`, `otp`, `code`, `key`, `authorization`)
-  in JSON, form-encoded and XML bodies (`App.php`). Request logs redact
-  sensitive URL parameters (`Logger/LoggerInstance.php`). Redaction is a
-  safety net, not a guarantee: never put secrets in URLs or custom fields
-  and expect them to be caught.
+- **Trace/log redaction:** every trace field passes one field-aware gate
+  (`Logger::sanitizeTraceData()`) before writing, and stored traces are
+  re-redacted when CLI commands display, export or replay them.
+  Sensitive keys are redacted recursively in JSON, form-encoded and XML
+  bodies; headers match token-based (`secret`/`token`/`key` catch custom
+  headers such as `X-Custom-Secret`); token-shaped secrets are also
+  caught with no key context in URL path segments, exception messages,
+  SQL literals, user agents and neutral-key body echoes. Ordinary slugs,
+  numeric ids and UUIDs survive for debugging. Redaction is still a
+  safety net, not a guarantee: a short or word-shaped secret with no
+  sensitive key around it cannot be recognised — never put secrets in
+  URLs or custom fields and expect them to be caught.
 - **Replay safety:** `log:replay` supports `--dry-run`, `--diff` and
   `--safe`; in a production environment it auto-switches to dry-run and
   requires explicit confirmation before executing a replayed request.

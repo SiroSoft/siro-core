@@ -61,6 +61,8 @@ final class ApiWhyCommand implements \Siro\Core\Commands\CommandInterface
             if (!is_array($data)) {
                 continue;
             }
+            /** @var array<string, mixed> $data */
+            $data = $this->sanitizeTrace($data);
 
             $traceMethod = strtoupper($this->safeStr($data['method'] ?? ''));
             $tracePath = $this->safeStr($data['path'] ?? '');

@@ -95,6 +95,8 @@ final class DbWhyCommand implements \Siro\Core\Commands\CommandInterface
             if (!is_array($data)) {
                 continue;
             }
+            /** @var array<string, mixed> $data */
+            $data = $this->sanitizeTrace($data);
 
             $queries = $data['queries'] ?? [];
             if (!is_array($queries)) {
@@ -143,6 +145,8 @@ final class DbWhyCommand implements \Siro\Core\Commands\CommandInterface
             if (!is_array($data)) {
                 continue;
             }
+            /** @var array<string, mixed> $data */
+            $data = $this->sanitizeTrace($data);
 
             $queries = $data['queries'] ?? [];
             if (!is_array($queries)) {

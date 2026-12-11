@@ -99,9 +99,10 @@ final class CoverageLaneDLoggerTest extends TestCase
     public function testSetSanitizeConfigOverridesLists(): void
     {
         $logger = $this->bootedLogger();
-        // Default config does not treat X-Custom-Secret as sensitive.
+        // Default config treats X-Custom-Secret as sensitive (token-based
+        // header matching, canary gate 2026-12-11).
         $plain = $logger->sanitizeHeaders(['X-Custom-Secret' => 'abc123']);
-        $this->assertSame('abc123', $plain['X-Custom-Secret']);
+        $this->assertSame('[REDACTED]', $plain['X-Custom-Secret']);
         // A custom config makes it sensitive.
         $logger->setSanitizeConfig([
             'headers' => ['x-custom-secret'],

@@ -25,9 +25,16 @@ final class LoggerInstance implements LoggerInterface
         // Query list is the body list plus 'code' (auth codes only ever
         // arrive in query strings). 'code' is deliberately NOT in the body
         // list: {"code":200} is a status code, not a secret (audit #3 R1B-C1).
+        // Header matching is token-based (see isSensitiveKey), so the
+        // single-token entries below catch custom headers too:
+        // 'secret' → X-Custom-Secret, 'token' → X-Auth-Token,
+        // 'key' → X-Api-Key, 'signature' → X-Webhook-Signature
+        // (canary gate 2026-12-11: X-Custom-Secret leaked verbatim).
         'headers' => [
-            'authorization', 'cookie', 'x-api-key', 'api-key', 'apikey',
+            'authorization', 'cookie', 'set-cookie', 'x-api-key', 'api-key', 'apikey',
             'x-csrf-token', 'session-id', 'session_id', 'sessionid',
+            'secret', 'token', 'key', 'password', 'passwd', 'auth', 'bearer',
+            'credential', 'credentials', 'private', 'signature', 'session', 'otp',
         ],
         'body' => [
             'password',
@@ -151,7 +158,10 @@ final class LoggerInstance implements LoggerInterface
             $parts[] = 'ip:' . $this->sanitize($ip);
         }
         if ($userAgent !== '') {
-            $parts[] = 'ua:' . mb_substr($this->sanitize($userAgent), 0, 60);
+            // User agents are attacker-controlled echo surface: a bare
+            // token-shaped secret in the UA must not land in the log
+            // (canary gate 2026-12-11), so use the strong detector.
+            $parts[] = 'ua:' . mb_substr($this->sanitizeStrong($userAgent), 0, 60);
         }
 
         $this->write('request', implode(' | ', $parts));
@@ -179,7 +189,11 @@ final class LoggerInstance implements LoggerInterface
     public function error(Throwable|string $error): void
     {
         if ($error instanceof Throwable) {
-            $message = $this->sanitize($error->getMessage());
+            // Exception messages routinely echo user input (and, in the
+            // canary gate, a bare secret with no key= context): strong
+            // token-shaped redaction. The stack trace below keeps the
+            // gentler pattern-only pass so class/file names survive.
+            $message = $this->sanitizeStrong($error->getMessage());
             $line = sprintf(
                 '[%s] %s: %s in %s:%d',
                 date('Y-m-d H:i:s'),
@@ -195,7 +209,7 @@ final class LoggerInstance implements LoggerInterface
                     ->sanitize($trace));
             }
         } else {
-            $line = sprintf('[%s] %s', date('Y-m-d H:i:s'), $this->sanitize($error));
+            $line = sprintf('[%s] %s', date('Y-m-d H:i:s'), $this->sanitizeStrong($error));
         }
 
         $this->write('error', $this->escapeLog($line), true);
@@ -249,29 +263,266 @@ final class LoggerInstance implements LoggerInterface
         // the trace stays findable by id). Audit #3 R1B-C4.
         $data['trace_id'] = $this->redactPatterns($traceId);
 
-        if (isset($data['request_headers']) && is_array($data['request_headers'])) {
-            /** @var array<string, string> $reqHeaders */
-            $reqHeaders = $data['request_headers'];
-            $data['request_headers'] = $this->sanitizeHeaders($reqHeaders);
-        }
+        $this->writeTrace($traceId, $this->sanitizeTraceData($data));
+    }
 
-        if (isset($data['request_body']) && is_string($data['request_body'])) {
-            $data['request_body'] = $this->sanitizeJsonBody($data['request_body']);
+    /**
+     * Field-aware redaction of a whole trace payload — the single gate
+     * every trace field passes before it is written, and again when a
+     * stored trace is read back for CLI output (log:trace / log:replay /
+     * log:export / why / debug:last), so traces written by older versions
+     * do not re-leak on display.
+     *
+     * Canary gate 2026-12-11 (27 positions): path segments, exception
+     * messages, SQL literals, user agents, custom secret headers and
+     * neutral-key response echoes all leaked because trace() only
+     * sanitized headers/body/query_params. Every field is now covered:
+     * known fields get their specific rule, unknown fields get the
+     * recursive safety net (sensitive key → wholesale, string →
+     * key-context patterns + token-shaped detector).
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    public function sanitizeTraceData(array $data): array
+    {
+        $out = [];
+        foreach ($data as $key => $value) {
+            $cleanKey = $this->redactTokenShaped((string) $key, true);
+            $out[$cleanKey] = $this->sanitizeTraceField((string) $key, $value);
         }
+        return $out;
+    }
 
-        if (isset($data['response_body']) && is_string($data['response_body'])) {
-            $data['response_body'] = $this->sanitizeJsonBody($data['response_body']);
+    private function sanitizeTraceField(string $key, mixed $value): mixed
+    {
+        switch (strtolower($key)) {
+            case 'path':
+            case 'url':
+                return is_string($value) ? $this->redactUrl($value) : $value;
+            case 'user_agent':
+            case 'useragent':
+                return is_string($value) ? $this->redactFreeText($value, true) : $value;
+            case 'request_headers':
+            case 'response_headers':
+            case 'headers':
+                if (!is_array($value)) {
+                    return $value;
+                }
+                /** @var array<string, string> $headers */
+                $headers = [];
+                foreach ($value as $hKey => $hValue) {
+                    $headers[(string) $hKey] = is_string($hValue) ? $hValue : (string) json_encode($hValue);
+                }
+                return $this->sanitizeHeaders($headers);
+            case 'request_body':
+            case 'response_body':
+            case 'body':
+                if (is_string($value)) {
+                    return $this->sanitizeJsonBody($value);
+                }
+                // Legacy traces sometimes store the body already decoded;
+                // hand readers back a sanitized JSON string either way.
+                return is_array($value)
+                    ? (string) json_encode($this->sanitizeTraceValue($value), JSON_UNESCAPED_UNICODE)
+                    : $value;
+            case 'query_params':
+            case 'query':
+                if (!is_array($value)) {
+                    return $value;
+                }
+                $params = [];
+                foreach ($value as $pKey => $pValue) {
+                    $cleanKey = $this->redactTokenShaped((string) $pKey, true);
+                    if ($this->isSensitiveKey((string) $pKey, $this->sanitizeConfig['query'])) {
+                        $params[$cleanKey] = '[REDACTED]';
+                    } else {
+                        $params[$cleanKey] = $this->sanitizeTraceValue($pValue);
+                    }
+                }
+                return $params;
+            case 'exception':
+            case 'error':
+                if (is_string($value)) {
+                    return $this->redactFreeText($value, true);
+                }
+                if (is_array($value)) {
+                    $ex = [];
+                    foreach ($value as $exKey => $exValue) {
+                        $ex[$exKey] = match (strtolower((string) $exKey)) {
+                            'message' => is_string($exValue) ? $this->redactFreeText($exValue, true) : $exValue,
+                            'class', 'file', 'line', 'code' => $exValue,
+                            default => $this->sanitizeTraceValue($exValue),
+                        };
+                    }
+                    return $ex;
+                }
+                return $value;
+            case 'queries':
+                if (!is_array($value)) {
+                    return $value;
+                }
+                $queries = [];
+                foreach ($value as $query) {
+                    if (is_array($query)) {
+                        $clean = [];
+                        foreach ($query as $qKey => $qValue) {
+                            $clean[$qKey] = match (strtolower((string) $qKey)) {
+                                'sql' => is_string($qValue) ? $this->sanitizeSql($qValue) : $qValue,
+                                // Bindings are never needed in a trace and
+                                // are exactly where secrets sit: drop values.
+                                'bindings', 'params', 'parameters' => '[REDACTED]',
+                                default => $this->sanitizeTraceValue($qValue),
+                            };
+                        }
+                        $queries[] = $clean;
+                    } elseif (is_string($query)) {
+                        $queries[] = $this->sanitizeSql($query);
+                    } else {
+                        $queries[] = $query;
+                    }
+                }
+                return $queries;
+            case 'outbound_http':
+                if (!is_array($value)) {
+                    return $value;
+                }
+                $calls = [];
+                foreach ($value as $call) {
+                    if (is_array($call)) {
+                        $clean = [];
+                        foreach ($call as $cKey => $cValue) {
+                            $clean[$cKey] = match (strtolower((string) $cKey)) {
+                                'url' => is_string($cValue) ? $this->redactUrl($cValue) : $cValue,
+                                'error' => is_string($cValue) ? $this->redactFreeText($cValue, true) : $cValue,
+                                'headers', 'request_headers', 'response_headers' => $this
+                                    ->sanitizeTraceField((string) $cKey, $cValue),
+                                'body', 'request_body', 'response_body' => $this
+                                    ->sanitizeTraceField((string) $cKey, $cValue),
+                                default => $this->sanitizeTraceValue($cValue),
+                            };
+                        }
+                        $calls[] = $clean;
+                    } else {
+                        $calls[] = $this->sanitizeTraceValue($call);
+                    }
+                }
+                return $calls;
+            case 'auth_header':
+            case 'cookie':
+            case 'set_cookie':
+                // Wholesale: even a prefix of a credential is a leak
+                // (TraceData used to keep substr($value, 0, 15)).
+                if (!is_string($value) || $value === '') {
+                    return $value;
+                }
+                return str_contains($value, 'REDACTED') ? $value : '[REDACTED]';
+            case 'method':
+            case 'status':
+            case 'status_code':
+            case 'time_ms':
+            case 'duration_ms':
+            case 'timestamp':
+            case 'started_at':
+            case 'trace_id':
+            case 'ip':
+            case 'host':
+            case 'content_type':
+            case 'memory_mb':
+                // Correlation / routing metadata: key-context patterns
+                // only, so ids and hosts stay usable for debugging.
+                return is_string($value) ? $this->redactPatterns($value) : $value;
+            default:
+                if ($this->isSensitiveKey($key, $this->sanitizeConfig['body'])) {
+                    return '[REDACTED]';
+                }
+                return $this->sanitizeTraceValue($value);
         }
+    }
 
-        if (isset($data['query_params']) && is_array($data['query_params'])) {
-            foreach ($data['query_params'] as $paramKey => $paramValue) {
-                if ($this->isSensitiveKey((string) $paramKey, $this->sanitizeConfig['query'])) {
-                    $data['query_params'][$paramKey] = '[REDACTED]';
+    /**
+     * Recursive safety net for trace values without a field-specific
+     * rule: sensitive keys wholesale, strings through key-context
+     * patterns + the strong token-shaped detector.
+     */
+    private function sanitizeTraceValue(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            $out = [];
+            foreach ($value as $k => $v) {
+                $cleanKey = is_string($k) ? $this->redactTokenShaped($k, true) : $k;
+                if (is_string($k) && $this->isSensitiveKey($k, $this->sanitizeConfig['body'])) {
+                    $out[$cleanKey] = '[REDACTED]';
+                } elseif (is_string($k) && in_array(strtolower($k), ['name', 'class', 'job', 'file'], true)) {
+                    // Middleware / job / class names are identifiers, not data.
+                    $out[$cleanKey] = is_string($v) ? $this->redactPatterns($v) : $this->sanitizeTraceValue($v);
+                } else {
+                    $out[$cleanKey] = $this->sanitizeTraceValue($v);
                 }
             }
+            return $out;
         }
+        if (is_string($value)) {
+            return $this->redactFreeText($value, true);
+        }
+        return $value;
+    }
 
-        $this->writeTrace($traceId, $data);
+    /**
+     * Redact secret-shaped string literals from SQL before it is stored
+     * or displayed. Bound parameters never reach the trace, but a secret
+     * interpolated straight into the SQL text did (canary gate
+     * 2026-12-11). Short/plain literals ('active', 'bob@example.com')
+     * survive for debugging; token-shaped literals and any literal
+     * compared against a sensitive column do not.
+     */
+    public function sanitizeSql(string $sql): string
+    {
+        // Sensitive column comparison: password = 'x', token IN ('a','b'),
+        // api_key = 123456 — redact the value whatever its shape.
+        $sensitiveCol = '(?:passwords?|passwds?|pass|tokens?|access[_-]?tokens?|refresh[_-]?tokens?'
+            . '|secrets?(?:[_-]?keys?)?|api[_-]?keys?|apikeys?|auth|otps?|pins?|session[_-]?ids?'
+            . '|credit[_-]?cards?|card[_-]?numbers?|cvvs?|ssn|passports?)';
+        $out = preg_replace_callback(
+            '/(\b' . $sensitiveCol . '\b\s*(?:=|!=|<>|like)\s*)(\'[^\']*\'|"[^"]*"|[^\s,;)]+)/i',
+            static fn (array $m): string => $m[1] . "'[REDACTED]'",
+            $sql
+        );
+        $sql = $out === null ? $sql : $out;
+        $out = preg_replace_callback(
+            '/(\b' . $sensitiveCol . '\b\s+in\s*\()([^)]*)(\))/i',
+            static fn (array $m): string => $m[1] . "'[REDACTED]'" . $m[3],
+            $sql
+        );
+        $sql = $out === null ? $sql : $out;
+
+        // Any remaining quoted literal whose content is token-shaped.
+        $out = preg_replace_callback(
+            "/'((?:[^']|'')*)'|\"([^\"]*)\"/",
+            function (array $m): string {
+                $content = str_replace("''", "'", $m[1] !== '' ? $m[1] : ($m[2] ?? ''));
+                if ($content === '' || $content === '[REDACTED]') {
+                    return $m[0];
+                }
+                $clean = $this->redactFreeText($content, true);
+                return $clean === $content ? $m[0] : "'[REDACTED]'";
+            },
+            $sql
+        );
+        $sql = $out === null ? $sql : $out;
+
+        // Unquoted token-shaped runs (e.g. WHERE x = CANARY...Z9xQ).
+        return $this->redactTokenShaped($this->redactPatterns($sql), true);
+    }
+
+    /**
+     * Public URL redaction for outbound-call capture: sensitive query /
+     * fragment / matrix params, userinfo password, and token-shaped
+     * path segments.
+     */
+    public function sanitizeUrl(string $url): string
+    {
+        return $this->redactUrl($url);
     }
 
     /** @var array{patterns: array<int, string>, replacements: array<int, string>}|null */
@@ -337,7 +588,126 @@ final class LoggerInstance implements LoggerInterface
 
     public function sanitize(string $message): string
     {
-        return $this->redactPatterns($this->escapeLog($message));
+        return $this->redactFreeText($this->escapeLog($message), false);
+    }
+
+    /**
+     * Strong variant for attacker-controlled echo surfaces (exception
+     * messages, user agents, error lines): shorter token-shaped secrets
+     * are redacted too. See isTokenShaped() for the DX keep-list.
+     */
+    private function sanitizeStrong(string $message): string
+    {
+        return $this->redactFreeText($this->escapeLog($message), true);
+    }
+
+    /**
+     * Key-context patterns plus the token-shaped detector. This is the
+     * safety net for a bare secret with no `key=` context around it —
+     * the shape that leaked in every canary FAIL position.
+     */
+    private function redactFreeText(string $message, bool $strong): string
+    {
+        return $this->redactTokenShaped($this->redactPatterns($message), $strong);
+    }
+
+    /**
+     * Redact JWTs and token-shaped runs (long letter+digit mixes).
+     * Identifier-shaped runs survive so logs stay debuggable: UUIDs
+     * (resource ids), CamelCase class names, snake_case / UPPER_SNAKE
+     * identifiers, kebab slugs with a year/id segment, plain numbers,
+     * plain words, emails and dates never match.
+     */
+    private function redactTokenShaped(string $message, bool $strong): string
+    {
+        $out = preg_replace(
+            '/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/',
+            '[REDACTED]',
+            $message
+        );
+        $message = $out === null ? $message : $out;
+
+        $out = preg_replace_callback(
+            '/[A-Za-z0-9][A-Za-z0-9_-]{14,}(?:={1,2})?/',
+            fn (array $m): string => $this->isTokenShaped($m[0], $strong) ? '[REDACTED]' : $m[0],
+            $message
+        );
+        return $out === null ? $message : $out;
+    }
+
+    private function isTokenShaped(string $token, bool $strong): bool
+    {
+        $core = rtrim($token, '=');
+        $len = strlen($core);
+        if ($len < ($strong ? 16 : 20)) {
+            return false;
+        }
+        // UUIDs are resource identifiers, routinely logged on purpose.
+        if (preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/', $core)) {
+            return false;
+        }
+        $hasUpper = (bool) preg_match('/[A-Z]/', $core);
+        $hasLower = (bool) preg_match('/[a-z]/', $core);
+        $digitCount = (int) preg_match_all('/[0-9]/', $core);
+        if (!$hasUpper && !$hasLower) {
+            return false; // plain number / id
+        }
+        if ($digitCount === 0) {
+            return false; // plain word / class name without digits
+        }
+        // Identifier-shaped keep-list (DX): CamelCase class names,
+        // snake_case and UPPER_SNAKE names, kebab slugs whose only
+        // digit-bearing segment is a pure number (year / id).
+        if (preg_match('/^[A-Z][a-z]+(?:[A-Z][a-z]+|[0-9]+)+$/', $core)) {
+            return false;
+        }
+        if (
+            preg_match('/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/', $core)
+            || preg_match('/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/', $core)
+        ) {
+            // …unless a segment itself looks like a random token chunk
+            // (letter+digit mix of 8+), e.g. sk_live_<random>.
+            foreach (explode('_', $core) as $segment) {
+                if (
+                    strlen($segment) >= 8
+                    && preg_match('/[A-Za-z]/', $segment)
+                    && preg_match('/[0-9]/', $segment)
+                    && !preg_match('/^[a-z]+[0-9]{1,4}$/', $segment)
+                ) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (preg_match('/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/', $core)) {
+            $digitSegments = 0;
+            foreach (explode('-', $core) as $segment) {
+                if (preg_match('/[0-9]/', $segment)) {
+                    $digitSegments++;
+                    if (!preg_match('/^[0-9]+$/', $segment) && strlen($segment) >= 6) {
+                        return true;
+                    }
+                }
+            }
+            return $digitSegments > 1 && $len >= 24;
+        }
+
+        if ($strong) {
+            // Echo surfaces: any long letter+digit mix that is not an
+            // identifier above. Uppercase or several digits or simply
+            // very long (hex/base64-ish) all count.
+            return $hasUpper || $digitCount >= 4 || $len >= 24;
+        }
+
+        // Developer free text: require a genuinely mixed token so
+        // ordinary ids and hashes in prose survive where possible.
+        if ($hasUpper && $hasLower) {
+            return true;
+        }
+        if ($hasUpper && $digitCount >= 2) {
+            return true; // e.g. cloud access-key shape
+        }
+        return $len >= 32 && $digitCount >= 4; // long hex secret/hash
     }
 
     /**
@@ -397,23 +767,68 @@ final class LoggerInstance implements LoggerInterface
      */
     public function sanitizeHeaders(array $headers): array
     {
+        $out = [];
         foreach ($headers as $key => $value) {
-            if ($this->isSensitiveKey((string) $key, $this->sanitizeConfig['headers'])) {
-                $headers[$key] = '[REDACTED]';
+            $cleanKey = $this->redactTokenShaped((string) $key, true);
+            // Idempotency-Key is a client-generated dedupe id, not a
+            // credential; keep it for request correlation.
+            if (strtolower((string) $key) === 'idempotency-key') {
+                $out[$cleanKey] = $this->redactFreeText($value, true);
+            } elseif (in_array(strtolower((string) $key), ['cookie', 'set-cookie'], true)) {
+                $out[$cleanKey] = $this->sanitizeCookieHeader($value);
+            } elseif ($this->isSensitiveKey((string) $key, $this->sanitizeConfig['headers'])) {
+                $out[$cleanKey] = '[REDACTED]';
+            } else {
+                // Non-sensitive header values are still echo surface
+                // (User-Agent above all): strong token-shaped pass.
+                $out[$cleanKey] = $this->redactFreeText($value, true);
             }
         }
-        return $headers;
+        return $out;
+    }
+
+    /**
+     * Cookie / Set-Cookie: redact session-like and token-shaped cookie
+     * values, keep ordinary cookies (theme=dark) and attributes
+     * (Path=/, HttpOnly) for debugging.
+     */
+    private function sanitizeCookieHeader(string $value): string
+    {
+        $parts = explode(';', $value);
+        foreach ($parts as $i => $part) {
+            $eqPos = strpos($part, '=');
+            if ($eqPos === false) {
+                $parts[$i] = $this->redactFreeText(trim($part), true);
+                continue;
+            }
+            $name = trim(substr($part, 0, $eqPos));
+            $cookieValue = trim(substr($part, $eqPos + 1));
+            $sensitiveName = $this->isSensitiveKey($name, $this->sanitizeConfig['body'])
+                || $this->isSensitiveKey($name, ['session', 'auth', 'token', 'secret', 'key', 'credential'])
+                || in_array(strtolower($name), ['phpsessid', 'jsessionid', 'sid', 'sessionid'], true);
+            $clean = $sensitiveName ? '[REDACTED]' : $this->redactFreeText($cookieValue, true);
+            $parts[$i] = $name . '=' . $clean;
+        }
+        return implode('; ', $parts);
     }
 
     public function sanitizeJsonBody(string $json): string
     {
-        /** @var array<string, mixed>|null $decoded */
-        $decoded = json_decode($json, true);
-        if (is_array($decoded)) {
-            $decoded = $this->sanitizeRecursive($decoded, $this->sanitizeConfig['body']);
-
-            $encoded = json_encode($decoded, JSON_UNESCAPED_UNICODE);
+        $decoded = json_decode($json);
+        if (is_array($decoded) || $decoded instanceof \stdClass) {
+            // Object-preserving decode: '{}' must stay '{}', not become
+            // '[]' (replay edit-mode and body-shape checks depend on it).
+            $clean = $this->sanitizeJsonValue($decoded);
+            $encoded = json_encode($clean, JSON_UNESCAPED_UNICODE);
             return $encoded !== false ? $encoded : $json;
+        }
+
+        // XML bodies: sensitive-tag content wholesale (token-based tag
+        // names, so <new_password> counts), then the strong safety net
+        // over neutral text/attribute echoes.
+        $trimmed = ltrim($json);
+        if (str_starts_with($trimmed, '<')) {
+            return $this->sanitizeXmlBody($json);
         }
 
         // Not JSON — most commonly application/x-www-form-urlencoded.
@@ -422,15 +837,28 @@ final class LoggerInstance implements LoggerInterface
         return $this->sanitizeFormBody($json);
     }
 
+    private function sanitizeXmlBody(string $xml): string
+    {
+        $out = preg_replace_callback(
+            '/<([A-Za-z_][A-Za-z0-9_.-]*)(\s[^>]*)?>([^<]*)<\/\1>/',
+            function (array $m): string {
+                if ($this->isSensitiveKey($m[1], $this->sanitizeConfig['body'])) {
+                    return '<' . $m[1] . $m[2] . '>[REDACTED]</' . $m[1] . '>';
+                }
+                return $m[0];
+            },
+            $xml
+        );
+        return $this->redactFreeText($out === null ? $xml : $out, true);
+    }
+
     /**
-     * Redact sensitive values in a URL query string, using the same
-     * sensitive-key list as trace `query_params` (audit #2 R1B N5).
-     * `request()`/`slowRequest()` used to write the raw path — including
-     * `?api_key=…&secret=…` — verbatim to the request/slow logs. The path
-     * itself is preserved byte-for-byte, except that `#fragment` pairs and
-     * `;`-separated params are redacted the same way (audit #3 R1B-C4) —
-     * a secret in a path *segment* (not a key=value pair) is still not
-     * redacted, so do not put secrets in URL paths.
+     * Redact a URL/path for logs and traces: sensitive query, fragment
+     * and matrix (`;k=v`) params, userinfo passwords, neutral-param
+     * token-shaped values, and token-shaped path *segments* (canary
+     * gate 2026-12-11: `/canary/path/<secret>` leaked verbatim).
+     * Ordinary segments — slugs, numeric ids, UUIDs — are preserved
+     * byte-for-byte so traces and replay stay useful.
      */
     private function redactUrl(string $path): string
     {
@@ -443,39 +871,112 @@ final class LoggerInstance implements LoggerInterface
         }
 
         $qPos = strpos($beforeFrag, '?');
-        if ($qPos === false) {
-            return $beforeFrag . $this->redactFragment($fragment);
+        $query = '';
+        $beforeQuery = $beforeFrag;
+        if ($qPos !== false) {
+            $query = '?' . $this->redactPairs(substr($beforeFrag, $qPos + 1), $this->sanitizeConfig['query']);
+            $beforeQuery = substr($beforeFrag, 0, $qPos);
         }
 
-        $redacted = $this->redactPairs(substr($beforeFrag, $qPos + 1), $this->sanitizeConfig['query']);
-
-        return substr($beforeFrag, 0, $qPos + 1) . $redacted . $this->redactFragment($fragment);
+        return $this->redactUrlPath($beforeQuery) . $query . $this->redactFragment($fragment);
     }
 
     /**
-     * Redact sensitive key=value pairs inside a `#fragment` (audit #3
-     * R1B-C4): fragments can carry `?api_key=…` or `api_key=…` and were
-     * previously preserved verbatim. A fragment with no `=` is untouched.
+     * Scheme/authority/path part of a URL: redact userinfo credentials
+     * and token-shaped segments, keep everything else as-is.
+     */
+    private function redactUrlPath(string $url): string
+    {
+        $prefix = '';
+        $rest = $url;
+        if (preg_match('#^([A-Za-z][A-Za-z0-9+.-]*://)([^/]*)(.*)$#s', $url, $m)) {
+            $prefix = $m[1];
+            $authority = $m[2];
+            $rest = $m[3];
+            $atPos = strrpos($authority, '@');
+            if ($atPos !== false) {
+                $userinfo = substr($authority, 0, $atPos);
+                $host = substr($authority, $atPos + 1);
+                $colonPos = strpos($userinfo, ':');
+                $user = $colonPos === false ? $userinfo : substr($userinfo, 0, $colonPos);
+                $authority = $this->redactFreeText(urldecode($user), true)
+                    . ($colonPos === false ? '' : ':[REDACTED]')
+                    . '@' . $host;
+            }
+            $prefix .= $authority;
+        }
+
+        $segments = explode('/', $rest);
+        foreach ($segments as $i => $segment) {
+            if ($segment === '') {
+                continue;
+            }
+            // Matrix params: /path;jsessionid=…;theme=dark
+            $parts = explode(';', $segment);
+            $parts[0] = $this->redactPathSegment($parts[0]);
+            for ($j = 1, $n = count($parts); $j < $n; $j++) {
+                $eqPos = strpos($parts[$j], '=');
+                if ($eqPos !== false) {
+                    $k = substr($parts[$j], 0, $eqPos);
+                    $v = substr($parts[$j], $eqPos + 1);
+                    $parts[$j] = $this->redactTokenShaped($k, true) . '='
+                        . ($this->isSensitiveKey(urldecode($k), $this->sanitizeConfig['query'])
+                            ? '[REDACTED]'
+                            : $this->redactFreeText(urldecode($v), true));
+                } else {
+                    $parts[$j] = $this->redactPathSegment($parts[$j]);
+                }
+            }
+            $segments[$i] = implode(';', $parts);
+        }
+
+        return $prefix . implode('/', $segments);
+    }
+
+    private function redactPathSegment(string $segment): string
+    {
+        $decoded = urldecode($segment);
+        // Keep a short file extension readable: <token>.pdf → [REDACTED].pdf
+        if (
+            preg_match('/^(.+)\.([A-Za-z0-9]{1,5})$/', $decoded, $m)
+            && $this->redactFreeText($m[1], true) !== $m[1]
+        ) {
+            return '[REDACTED].' . $m[2];
+        }
+        $clean = $this->redactFreeText($decoded, true);
+        // Untouched segments keep their original encoding byte-for-byte.
+        return $clean === $decoded ? $segment : $clean;
+    }
+
+    /**
+     * Redact inside a `#fragment` (audit #3 R1B-C4, extended by the
+     * canary gate): fragments can carry `?api_key=…`, `api_key=…`, or a
+     * bare token-shaped segment (`#/reset/<secret>`).
      */
     private function redactFragment(string $fragment): string
     {
-        if ($fragment === '' || !str_contains($fragment, '=')) {
+        if ($fragment === '') {
             return $fragment;
         }
         $hash = str_starts_with($fragment, '#') ? '#' : '';
         $body = $hash === '#' ? substr($fragment, 1) : $fragment;
-        $redacted = preg_replace_callback(
-            '/(^|[&;?])([^=&;\s?]+)=([^&;]*)/',
-            function (array $m): string {
-                $key = urldecode($m[2]);
-                if ($this->isSensitiveKey($key, $this->sanitizeConfig['query'])) {
-                    return $m[1] . $m[2] . '=[REDACTED]';
-                }
-                return $m[0];
-            },
-            $body
-        );
-        return $hash . ($redacted === null ? $body : $redacted);
+        if (str_contains($body, '=')) {
+            $redacted = preg_replace_callback(
+                '/(^|[&;?\/])([^=&;\s?\/]+)=([^&;]*)/',
+                function (array $m): string {
+                    $key = urldecode($m[2]);
+                    if ($this->isSensitiveKey($key, $this->sanitizeConfig['query'])) {
+                        return $m[1] . $m[2] . '=[REDACTED]';
+                    }
+                    return $m[1] . $this->redactTokenShaped($m[2], true) . '='
+                        . $this->redactFreeText(urldecode($m[3]), true);
+                },
+                $body
+            );
+            $body = $redacted === null ? $body : $redacted;
+        }
+        // Bare segments / token-shaped runs anywhere in the fragment.
+        return $hash . $this->redactFreeText($body, true);
     }
 
     /**
@@ -494,7 +995,14 @@ final class LoggerInstance implements LoggerInterface
                 if ($this->isSensitiveKey($key, $sensitiveFields)) {
                     return $m[1] . $m[2] . '=[REDACTED]';
                 }
-                return $m[0];
+                // Neutral key, token-shaped value: still an echo of a
+                // secret (canary gate: response/form neutral keys).
+                $cleanValue = $this->redactFreeText(urldecode($m[3]), true);
+                $cleanKey = $this->redactTokenShaped($m[2], true);
+                if ($cleanValue === urldecode($m[3]) && $cleanKey === $m[2]) {
+                    return $m[0];
+                }
+                return $m[1] . $cleanKey . '=' . $cleanValue;
             },
             $input
         );
@@ -509,28 +1017,34 @@ final class LoggerInstance implements LoggerInterface
     {
         $redacted = $this->redactPairs($body, $this->sanitizeConfig['body']);
 
-        return $this->redactPatterns($redacted);
+        return $this->redactFreeText($redacted, true);
     }
 
     /**
-     * @param array<mixed, mixed> $data
-     * @param array<int, string> $sensitiveFields
-     * @return array<mixed, mixed>
+     * Recursive JSON body redaction preserving object/list shape:
+     * sensitive keys wholesale whatever the value type, neutral string
+     * values through key-context patterns plus the strong token-shaped
+     * safety net (canary gate: a secret echoed under `data` leaked).
      */
-    private function sanitizeRecursive(array $data, array $sensitiveFields): array
+    private function sanitizeJsonValue(mixed $value): mixed
     {
-        foreach ($data as $key => &$value) {
-            if ($this->isSensitiveKey((string) $key, $sensitiveFields)) {
-                // Any value under a sensitive key is redacted, whatever its type.
-                $value = '[REDACTED]';
-            } elseif (is_array($value)) {
-                $value = $this->sanitizeRecursive($value, $sensitiveFields);
-            } elseif (is_string($value)) {
-                // Catch embedded sensitive patterns inside free-form strings.
-                $value = $this->redactPatterns($value);
+        if ($value instanceof \stdClass) {
+            $out = new \stdClass();
+            foreach (get_object_vars($value) as $key => $item) {
+                $cleanKey = $this->redactTokenShaped($key, true);
+                $out->{$cleanKey} = $this->isSensitiveKey($key, $this->sanitizeConfig['body'])
+                    ? '[REDACTED]'
+                    : $this->sanitizeJsonValue($item);
             }
+            return $out;
         }
-        return $data;
+        if (is_array($value)) {
+            return array_map(fn (mixed $item): mixed => $this->sanitizeJsonValue($item), $value);
+        }
+        if (is_string($value)) {
+            return $this->redactFreeText($value, true);
+        }
+        return $value;
     }
 
     /**
@@ -546,14 +1060,15 @@ final class LoggerInstance implements LoggerInterface
         $fields = $this->sanitizeConfig['body'];
         $out = [];
         foreach ($context as $key => $value) {
+            $cleanKey = is_string($key) ? $this->redactTokenShaped($key, true) : $key;
             if ($this->isSensitiveKey((string) $key, $fields)) {
-                $out[$key] = '[REDACTED]';
+                $out[$cleanKey] = '[REDACTED]';
             } elseif (is_array($value)) {
-                $out[$key] = $this->sanitizeContext($value);
+                $out[$cleanKey] = $this->sanitizeContext($value);
             } elseif (is_string($value)) {
-                $out[$key] = $this->redactPatterns($value);
+                $out[$cleanKey] = $this->redactFreeText($value, true);
             } else {
-                $out[$key] = $value;
+                $out[$cleanKey] = $value;
             }
         }
         return $out;
