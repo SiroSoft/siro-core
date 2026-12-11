@@ -105,6 +105,8 @@ final class MakeTestCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('  ⚠ Invalid trace file.');
             return 1;
         }
+        /** @var array<string, mixed> $data */
+        $data = $this->sanitizeTrace($data);
 
         $method = strtoupper($this->safeStr($data['method'] ?? 'GET'));
         $apiPath = $this->safeStr($data['path'] ?? '/');

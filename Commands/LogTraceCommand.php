@@ -95,6 +95,8 @@ final class LogTraceCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('Invalid trace file.');
             return 1;
         }
+        /** @var array<string, mixed> $data */
+        $data = $this->sanitizeTrace($data);
 
         $this->write(str_repeat('=', 56));
         $this->write('  Trace: ' . $traceId);
@@ -206,6 +208,43 @@ final class LogTraceCommand implements \Siro\Core\Commands\CommandInterface
             $this->write(sprintf('    Total SQL time: %.2fms', $totalTime));
         }
 
+        // Exception + outbound calls were stored in the trace but never
+        // shown, hiding the root-cause signal (wave2 diagnosis exercise).
+        // $data was re-redacted on read, so these are safe to print.
+        $exception = $data['exception'] ?? null;
+        if (is_array($exception) && $exception !== []) {
+            $this->write('');
+            $this->write('  Exception: ' . $this->safeStr($exception['class'] ?? '?')
+                . ': ' . $this->safeStr($exception['message'] ?? ''));
+        } elseif (is_string($exception) && $exception !== '') {
+            $this->write('');
+            $this->write('  Exception: ' . $exception);
+        }
+
+        if (isset($data['outbound_http']) && is_array($data['outbound_http']) && $data['outbound_http'] !== []) {
+            $this->write('');
+            $this->write('  Outbound HTTP (' . count($data['outbound_http']) . '):');
+            foreach ($data['outbound_http'] as $call) {
+                if (!is_array($call)) {
+                    continue;
+                }
+                $line = '    ' . $this->safeStr($call['method'] ?? '?')
+                    . ' ' . $this->safeStr($call['url'] ?? '?')
+                    . ' [' . $this->safeStr($call['status'] ?? '?') . ']';
+                $callError = $this->safeStr($call['error'] ?? '');
+                if ($callError !== '') {
+                    $line .= ' error: ' . $callError;
+                }
+                $this->write($line);
+            }
+        }
+
+        $userAgent = $this->safeStr($data['user_agent'] ?? '');
+        if ($full && $userAgent !== '') {
+            $this->write('');
+            $this->write('  User-Agent: ' . $userAgent);
+        }
+
         $this->write('');
         if ($full) {
             $this->write('  Debug: php siro debug:last');
@@ -255,6 +294,8 @@ final class LogTraceCommand implements \Siro\Core\Commands\CommandInterface
             if (!is_array($data)) {
                 continue;
             }
+            /** @var array<string, mixed> $data */
+            $data = $this->sanitizeTrace($data);
 
             $dataStatus = $data['status'] ?? 0;
             $dataMethod = $this->safeStr($data['method'] ?? '');

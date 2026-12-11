@@ -60,14 +60,8 @@ final class LogTailCommand implements \Siro\Core\Commands\CommandInterface
             if (!is_array($data)) {
                 continue;
             }
-            // Trace files are string-keyed objects; drop any non-string
-            // keys so downstream code can rely on array<string, mixed>.
             /** @var array<string, mixed> $data */
-            $data = array_filter(
-                $data,
-                static fn(int|string $key): bool => is_string($key),
-                ARRAY_FILTER_USE_KEY
-            );
+            $data = $this->sanitizeTrace($data);
             if ($this->matchesType($data, $type)) {
                 $entries[] = $data;
             }
@@ -159,11 +153,7 @@ final class LogTailCommand implements \Siro\Core\Commands\CommandInterface
                         $data = json_decode((string) file_get_contents($file), true);
                         if (is_array($data)) {
                             /** @var array<string, mixed> $data */
-                            $data = array_filter(
-                                $data,
-                                static fn(int|string $key): bool => is_string($key),
-                                ARRAY_FILTER_USE_KEY
-                            );
+                            $data = $this->sanitizeTrace($data);
                             if ($this->matchesType($data, $type)) {
                                 $this->printTraceLine($data);
                                 $printedNow = true;

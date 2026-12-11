@@ -2,11 +2,14 @@
 
 ## v1.6.5 (unreleased — awaiting tag decision)
 
-Patch release: packaging + measurement, backported from main (PRs #139–#143). **No breaking changes**, no runtime behaviour changes. This branch does NOT contain the v2.0.0 breaking changes from main.
+Patch release: packaging + measurement, backported from main (PRs #139–#143), plus the trace/log redaction security fix (#144). **No breaking changes** — no stable public API signature changes (new `Logger::sanitizeTraceData()`/`sanitizeSql()`/`sanitizeUrl()` are additive facade methods, not interface additions); the only behaviour change is that secrets are redacted from traces/logs in more positions. This branch does NOT contain the v2.0.0 breaking changes from main.
 
 ### Changed
 - `.gitattributes` export-ignore (#139): Packagist dist no longer ships tests/docs/dev tooling — effective from this release; dist size to be re-measured after tagging.
 - `llms.txt` refreshed for v1.6.4 facts (#140); `SECURITY.md` rewritten honestly, undated ASVS percentage withdrawn (#142).
+
+### Fixed
+- **Trace/log redaction canary gate (P0):** a 27-position canary run found token-shaped secrets leaking verbatim in URL path segments, exception messages, interpolated SQL literals, user agents, custom secret headers (`X-Custom-Secret`) and neutral-key response echoes. `Logger::trace()` now runs every field through the new field-aware `Logger::sanitizeTraceData()` gate (path/user-agent/headers/bodies/query/exception/SQL/outbound/custom fields), headers match token-based (`secret`/`token`/`key`/`signature`/…), a token-shaped detector catches bare secrets with no `key=` context while slugs/numeric ids/UUIDs/class names survive, SQL bindings are dropped from traces, `TraceData` no longer keeps an auth-header prefix, outbound URLs redact token-shaped segments, and CLI trace readers (`log:trace`/`log:replay`/`log:export`/`log:tail`/`log:top`/`debug:last`/`api:why`/`db:why`) re-redact stored traces so old files do not re-leak on display. `log:trace` now also shows the (redacted) exception and outbound HTTP calls it previously hid. Pinned by `LoggerCanaryRedactionTest` (40+ positions on disk + form/XML + legacy-trace CLI output + DX keeps).
 
 ### Added
 - Reproducible benchmarks: `bench:compare` cross-framework harness (#141), `bench:light` fresh-install size measurement and `bench:small-host` 1-CPU mixed-workload bench (#143), raw logs in `docs/bench-logs/`, tuning guide `docs/SMALL-HOSTING.md`. No ranking claimed (see BENCHMARK.md caveats).

@@ -212,6 +212,8 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('Invalid trace file.');
             return 1;
         }
+        /** @var array<string, mixed> $data */
+        $data = $this->sanitizeTrace($data);
 
         // Validate required trace fields
         $method = strtoupper($this->safeStr($data['method'] ?? ''));
@@ -496,7 +498,10 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
             $beforeNorm = is_array($beforeDecoded) ? $stripMeta($beforeDecoded) : null;
 
             $statusAfter = is_numeric($result['status'] ?? null) ? (int) $result['status'] : 0;
-            $afterBody = $this->safeStr($result['body'] ?? '{}');
+            // Live response body is echo surface too: redact before
+            // comparison/display so --diff never prints a raw secret
+            // (the stored before-body arrives already sanitized).
+            $afterBody = \Siro\Core\Logger::sanitizeJsonBody($this->safeStr($result['body'] ?? '{}'));
             $afterDecoded = json_decode($afterBody, true);
             $afterNorm = is_array($afterDecoded) ? $stripMeta($afterDecoded) : null;
 
