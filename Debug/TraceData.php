@@ -38,6 +38,9 @@ final class TraceData
     /** @var array<int, array{job: string, source_trace_id: string, dispatched_at: string}> */
     private static array $queueJobs = [];
 
+    /** @var array<int, array{to: string, subject: string, sent_at: string}> */
+    private static array $mailSent = [];
+
     public static function reset(): void
     {
         self::$middleware = [];
@@ -50,6 +53,7 @@ final class TraceData
         self::$exception = null;
         self::$outboundHttp = [];
         self::$queueJobs = [];
+        self::$mailSent = [];
     }
 
     public static function addMiddleware(string $name, bool $passed, float $timeMs): void
@@ -111,6 +115,31 @@ final class TraceData
         self::$queueJobs = $jobs;
     }
 
+    /**
+     * Record one dispatched job. Queue::push() calls this so replay
+     * side-effect detection sees queue dispatches — setQueueJobs() alone
+     * was dead code and traces never contained queue_jobs (UAT 2026-12-13).
+     */
+    public static function addQueueJob(string $job): void
+    {
+        self::$queueJobs[] = [
+            'job' => $job,
+            'source_trace_id' => \Siro\Core\Response::getRequestTraceId(),
+            'dispatched_at' => date('c'),
+        ];
+    }
+
+    /**
+     * Record one sent mail. Recipient local part is masked at capture
+     * time; the subject still passes trace redaction on write.
+     */
+    public static function addMailSent(string $to, string $subject): void
+    {
+        $at = strrpos($to, '@');
+        $masked = $at === false ? '[REDACTED]' : substr($to, 0, 1) . '***' . substr($to, $at);
+        self::$mailSent[] = ['to' => $masked, 'subject' => $subject, 'sent_at' => date('c')];
+    }
+
     /** @return array<string, mixed> */
     public static function getAll(): array
     {
@@ -144,6 +173,9 @@ final class TraceData
         }
         if (self::$queueJobs !== []) {
             $data['queue_jobs'] = self::$queueJobs;
+        }
+        if (self::$mailSent !== []) {
+            $data['mail_sent'] = self::$mailSent;
         }
         return $data;
     }

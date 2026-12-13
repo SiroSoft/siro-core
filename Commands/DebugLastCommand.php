@@ -46,8 +46,7 @@ final class DebugLastCommand implements \Siro\Core\Commands\CommandInterface
             return 0; // F9: empty result = success, not an error.
         }
 
-        usort($rawFiles, fn(string $a, string $b) => filemtime($b) <=> filemtime($a));
-        $files = $rawFiles;
+        $files = $this->sortTracesNewestFirst($rawFiles);
         $latest = $files[0];
         $data = json_decode((string) file_get_contents($latest), true);
         if (!is_array($data)) {

@@ -245,7 +245,7 @@ final class FixCommand implements \Siro\Core\Commands\CommandInterface
         if ($rawFiles === []) {
             return null;
         }
-        usort($rawFiles, fn(string $a, string $b) => filemtime($b) <=> filemtime($a));
+        $rawFiles = $this->sortTracesNewestFirst($rawFiles);
         return basename($rawFiles[0], '.json');
     }
 

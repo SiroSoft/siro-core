@@ -369,9 +369,12 @@ final class LoggerInstance implements LoggerInterface
                         foreach ($query as $qKey => $qValue) {
                             $clean[$qKey] = match (strtolower((string) $qKey)) {
                                 'sql' => is_string($qValue) ? $this->sanitizeSql($qValue) : $qValue,
-                                // Bindings are never needed in a trace and
-                                // are exactly where secrets sit: drop values.
-                                'bindings', 'params', 'parameters' => '[REDACTED]',
+                                // Binding summaries (App::summarizeBindings)
+                                // keep numbers/bools and string lengths only.
+                                // Raw legacy bindings are reduced the same
+                                // way here so a secret parameter never
+                                // survives a read-back either.
+                                'bindings', 'params', 'parameters' => $this->sanitizeBindings($qValue),
                                 default => $this->sanitizeTraceValue($qValue),
                             };
                         }
@@ -417,12 +420,16 @@ final class LoggerInstance implements LoggerInterface
                     return $value;
                 }
                 return str_contains($value, 'REDACTED') ? $value : '[REDACTED]';
+            case 'mail_sent':
+            case 'queue_jobs':
+                return $this->sanitizeTraceValue($value);
             case 'method':
             case 'status':
             case 'status_code':
             case 'time_ms':
             case 'duration_ms':
             case 'timestamp':
+            case 'timestamp_us':
             case 'started_at':
             case 'trace_id':
             case 'ip':
@@ -438,6 +445,30 @@ final class LoggerInstance implements LoggerInterface
                 }
                 return $this->sanitizeTraceValue($value);
         }
+    }
+
+    /**
+     * Reduce raw SQL bindings to the trace-safe summary shape: numbers,
+     * bools and null keep values, strings become type+length (an existing
+     * summary string passes through unchanged).
+     */
+    private function sanitizeBindings(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return '[REDACTED]';
+        }
+        $out = [];
+        foreach ($value as $k => $v) {
+            $cleanKey = is_string($k) ? $this->redactTokenShaped($k, true) : $k;
+            $out[$cleanKey] = match (true) {
+                is_int($v), is_float($v), is_bool($v), $v === null => $v,
+                is_string($v) && preg_match('/^\[REDACTED string len=\d+\]$/', $v) === 1 => $v,
+                is_string($v) => '[REDACTED string len=' . strlen($v) . ']',
+                is_array($v) => '[array count=' . count($v) . ']',
+                default => '[REDACTED]',
+            };
+        }
+        return $out;
     }
 
     /**
