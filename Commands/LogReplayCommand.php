@@ -299,6 +299,11 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
                 unset($headers[$hName]);
             }
         }
+        // Remember the original request WAS authenticated: after
+        // stripping, the 401 auto-refresh path must still trigger
+        // (it keyed on a non-empty $auth, which the placeholder
+        // previously satisfied by accident).
+        $traceHadAuth = $auth !== '';
         if (self::isRedactedPlaceholder($auth)) {
             $auth = '';
         }
@@ -721,7 +726,7 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
 
             // Auto-auth: if 401 and trace originally had auth, try to refresh
             // Skip if --safe: auto-auth creates side effects (login request)
-            if ($status === 401 && $auth !== '' && !$authMode && $asUser === '' && !in_array('--safe', $args, true)) {
+            if ($status === 401 && ($auth !== '' || $traceHadAuth) && !$authMode && $asUser === '' && !in_array('--safe', $args, true)) {
                 if ($isProduction) {
                     $this->write('  â›” Production mode: auto-auth disabled for safety.');
                     $this->write('  Run manually: php siro replay ' . $traceId . ' --as=email');
