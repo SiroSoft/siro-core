@@ -355,6 +355,7 @@ final class Queue
                 } else {
                     $redis->push('default', $payload);
                 }
+                \Siro\Core\Debug\TraceData::addQueueJob($job);
                 return;
             }
         }
@@ -371,6 +372,7 @@ final class Queue
         ];
 
         Database::table('jobs')->insert($payload);
+        \Siro\Core\Debug\TraceData::addQueueJob($job);
     }
 
     /**

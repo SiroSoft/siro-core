@@ -34,7 +34,12 @@ final class DatabaseInstance implements DatabaseInterface
         $this->configs[$name] = $config;
         $threshold = $config['slow_query_threshold'] ?? 100;
         $this->slowQueryThreshold = max(0, is_numeric($threshold) ? (int) $threshold : 100);
-        $this->queryCaptureEnabled = (bool) ($config['capture_queries'] ?? false);
+        // Only an explicit capture_queries key changes capture state:
+        // configure() runs on every boot and must not silently disable
+        // capture that App enabled for tracing (UAT 2026-12-13).
+        if (array_key_exists('capture_queries', $config)) {
+            $this->queryCaptureEnabled = (bool) $config['capture_queries'];
+        }
 
         // If the connection parameters changed, drop any cached PDO for this
         // connection (read + write) so the next connection() call rebuilds

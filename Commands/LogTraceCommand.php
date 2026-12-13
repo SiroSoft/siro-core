@@ -277,7 +277,7 @@ final class LogTraceCommand implements \Siro\Core\Commands\CommandInterface
             $files = array_values(array_filter($files, fn(string $f): bool => filemtime($f) >= $cutoff));
         }
 
-        usort($files, fn(string $a, string $b) => filemtime($b) <=> filemtime($a));
+        $files = $this->sortTracesNewestFirst($files);
 
         $count = 0;
         $this

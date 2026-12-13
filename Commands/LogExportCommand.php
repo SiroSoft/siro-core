@@ -58,7 +58,7 @@ final class LogExportCommand implements \Siro\Core\Commands\CommandInterface
         }
 
         $files = $this->findTraceFiles($traceDir);
-        usort($files, fn(string $a, string $b) => filemtime($b) <=> filemtime($a));
+        $files = $this->sortTracesNewestFirst($files);
 
         // A positional trace id restricts json/csv export to that one trace.
         // (Previously the id was parsed but only the --postman branch used it,
