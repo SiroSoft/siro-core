@@ -11,6 +11,17 @@ against v0.41.x continues to work unchanged.
 
 ---
 
+## v1.6.5 → v1.6.6 (unreleased — awaiting tag decision)
+
+Bug fixes only — no stable public API signature changes, **no breaking
+changes**. Behaviour changes are all in trace capture and the
+why/replay CLI: traces now contain queries/bindings/queue/mail,
+`why`/`api:why` print more of the trace, and replay drops redacted
+placeholder credentials instead of sending them (supply fresh values
+with `--header`/`--auth`/`--as`).
+
+---
+
 ## v1.6.4 → v1.6.5 (unreleased — awaiting tag decision)
 
 Packaging and documentation only — no stable public API signature

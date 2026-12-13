@@ -1,5 +1,14 @@
 # Changelog — siro-core
 
+## v1.6.6 (unreleased — awaiting tag decision)
+
+Patch release: replay/log/debug UAT fixes backported from main (PRs #145–#147). **No breaking changes**; this branch does NOT contain the v2.0.0 breaking changes from main.
+
+### Fixed
+- Traces contained no SQL queries at all: query capture was enabled before `Database::configure()` reset it, and production `TRACE_ENABLED` traces had no queries either. Capture now follows tracing (incl. prod), captured queries reset per request, SQL bindings are stored as a safe summary (numbers kept, strings length only), queue/mail side effects are recorded in the trace, and latest-trace selection uses microsecond timestamps (#145).
+- `why`/`api:why` show redacted request/response bodies, SQL count + bindings, N+1 detected from the trace's repeated SELECT shapes, outbound/queue/mail sections, and Possible Cause / Suggested Fix for 401/403/404/422/429 without an exception (#146).
+- `log:replay` gains repeatable `--header "Name: value"` overrides, no longer sends `[REDACTED]` placeholders as credentials, `--dry-run` shows side-effect risks (incl. mail), and `--diff` keeps `meta.errors` so validation fixes are visible (#147).
+
 ## v1.6.5 (unreleased — awaiting tag decision)
 
 Patch release: packaging + measurement, backported from main (PRs #139–#143), plus the trace/log redaction security fix (#144). **No breaking changes** — no stable public API signature changes (new `Logger::sanitizeTraceData()`/`sanitizeSql()`/`sanitizeUrl()` are additive facade methods, not interface additions); the only behaviour change is that secrets are redacted from traces/logs in more positions. This branch does NOT contain the v2.0.0 breaking changes from main.
