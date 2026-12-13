@@ -495,7 +495,7 @@ final class Console
             'log:replay' => [
                 'handler' => LogReplayCommand::class,
                 'desc' => 'Replay request (risk-aware, --force for risky traces)',
-                'usage' => 'php siro log:replay <trace_id> [--force] [--set key=val] [--format=] [--safe] [--dry-run] '
+                'usage' => 'php siro log:replay <trace_id> [--force] [--set key=val] [--header "Name: value"] [--format=] [--safe] [--dry-run] '
                     . '[--edit] [--diff] [--seed] [--test] [--auth] [--as=] [--https] [--http] [--insecure]',
             ],
             'log:trace' => [

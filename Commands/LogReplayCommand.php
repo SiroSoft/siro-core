@@ -65,7 +65,7 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
         $argsCount = count($args);
         for ($i = 0; $i < $argsCount; $i++) {
             $arg = $args[$i];
-            if ($arg === '--set' && isset($args[$i + 1])) {
+            if (($arg === '--set' || $arg === '--header') && isset($args[$i + 1])) {
                 $i++;
                 continue;
             }
@@ -82,6 +82,7 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
         $authMode = false;
         $asUser = '';
         $overrides = [];
+        $headerOverrides = [];
 
         // Production safety: detect environment
         $env = strtolower((string) getenv('APP_ENV'));
@@ -135,6 +136,19 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
                         $overrides[$parts[0]] = $parts[1];
                     }
                 }
+            } elseif (str_starts_with($arg, '--header=')) {
+                $parsed = self::parseHeaderOverride(substr($arg, 9));
+                if ($parsed !== null) {
+                    $headerOverrides[$parsed[0]] = $parsed[1];
+                }
+            } elseif ($arg === '--header') {
+                if (isset($args[$i + 1])) {
+                    $parsed = self::parseHeaderOverride($args[$i + 1]);
+                    $i++;
+                    if ($parsed !== null) {
+                        $headerOverrides[$parsed[0]] = $parsed[1];
+                    }
+                }
             } elseif (str_starts_with($arg, '--seed')) {
                 $overrides['_seed'] = '1';
             } elseif ($arg === '--test') {
@@ -165,6 +179,7 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('  --force           Execute replay (required for POST/PUT/DELETE or risky traces)');
             $this->write('  --safe            Safe mode: warn on mutating methods (default)');
             $this->write('  --set key=value   Override request field');
+            $this->write('  --header "Name: value"  Override/add request header (repeatable)');
             $this->write('  --seed            Seed database from request data');
             $this->write('  --edit            Interactive edit request before replay');
             $this->write('  --diff            Compare before/after responses');
@@ -181,6 +196,7 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('  php siro log:replay siro_a1b2 --force');
             $this->write('  php siro log:replay siro_a1b2 --force --https');
             $this->write('  php siro log:replay siro_a1b2 --set user_id=1');
+            $this->write('  php siro log:replay siro_a1b2 --header "Authorization: Bearer <token>"');
             $this->write('  php siro log:replay siro_a1b2 --edit');
             $this->write('  php siro log:replay siro_a1b2 --diff');
             return 1;
@@ -272,6 +288,40 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
         $body = $this->safeStr($data['request_body'] ?? '');
         $auth = $this->safeStr($data['auth_header'] ?? '');
         $ct = $this->safeStr($data['content_type'] ?? '');
+
+        // Traces store credentials redacted. Replaying the placeholder
+        // verbatim sends "Authorization: [REDACTED]" / "X-Api-Key:
+        // [REDACTED]" as if they were real credentials (UAT 2026-12-13):
+        // drop placeholder headers/auth; the operator supplies fresh
+        // values via --header / --auth / --as.
+        foreach ($headers as $hName => $hValue) {
+            if (self::isRedactedPlaceholder($this->safeStr($hValue))) {
+                unset($headers[$hName]);
+            }
+        }
+        // Remember the original request WAS authenticated: after
+        // stripping, the 401 auto-refresh path must still trigger
+        // (it keyed on a non-empty $auth, which the placeholder
+        // previously satisfied by accident).
+        $traceHadAuth = $auth !== '';
+        if (self::isRedactedPlaceholder($auth)) {
+            $auth = '';
+        }
+        foreach ($headerOverrides as $hName => $hValue) {
+            foreach (array_keys($headers) as $existing) {
+                if (strtolower((string) $existing) === strtolower($hName)) {
+                    unset($headers[$existing]);
+                }
+            }
+            if (strtolower($hName) === 'authorization') {
+                $auth = $hValue;
+            } elseif (strtolower($hName) === 'content-type') {
+                $ct = $hValue;
+                $headers[$hName] = $hValue;
+            } else {
+                $headers[$hName] = $hValue;
+            }
+        }
 
         // Default Content-Type for JSON body if missing
         if ($ct === '' && $body !== '' && $body !== '{}' && $body !== '[]') {
@@ -408,8 +458,9 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('  Method: ' . $method);
             $this->write('  URL:    ' . $url);
             $this->write('  Body:   ' . $body);
-            $this->write('  Auth:   Bearer [token present]');
+            $this->write('  Auth:   ' . ($auth !== '' ? 'Bearer [token present]' : '(none — trace credential was redacted; use --header/--auth)'));
             $this->write('  ' . str_repeat('-', 40));
+            $this->analyzeAndDisplayRisks($traceId, $method, $data);
             // Honour --format here too: previously the branch returned before
             // outputCommand(), so --format=httpie was silently ignored.
             // (Same pattern as the production auto-dry-run branch below.)
@@ -427,8 +478,9 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
                 $this->write('  Method: ' . $method);
                 $this->write('  URL:    ' . $url);
                 $this->write('  Body:   ' . $body);
-                $this->write('  Auth:   Bearer [token present]');
+                $this->write('  Auth:   ' . ($auth !== '' ? 'Bearer [token present]' : '(none — trace credential was redacted; use --header/--auth)'));
                 $this->write('  ' . str_repeat('-', 40));
+                $this->analyzeAndDisplayRisks($traceId, $method, $data);
                 $this->write('  To replay: php siro replay ' . $traceId . ' --force  (with confirmation)');
                 $this->write('');
                 $this->outputCommand($format, $method, $url, $body, $headers, $auth, $data);
@@ -484,10 +536,24 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
             }
 
             // Normalize response bodies for deterministic comparison
-            $stripMeta = function (array $payload): array {
-                unset($payload['debug'], $payload['meta']);
-                if (isset($payload['data']) && is_array($payload['data'])) {
-                    unset($payload['data']['debug'], $payload['data']['meta']);
+            // Strip only volatile fields. Removing the whole meta hid
+            // meta.errors, so fixing one validation field still diffed
+            // as "no changes" (UAT 2026-12-13).
+            $stripMeta = function (array $payload) use (&$stripMeta): array {
+                unset($payload['debug']);
+                if (isset($payload['meta']) && is_array($payload['meta'])) {
+                    unset($payload['meta']['timestamp']);
+                    if (isset($payload['meta']['errors']) && is_array($payload['meta']['errors'])) {
+                        unset($payload['meta']['errors']['error_id']);
+                    }
+                    if ($payload['meta'] === []) {
+                        unset($payload['meta']);
+                    }
+                }
+                foreach ($payload as $k => $v) {
+                    if (is_array($v)) {
+                        $payload[$k] = $stripMeta($v);
+                    }
                 }
                 ksort($payload);
                 return $payload;
@@ -660,7 +726,7 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
 
             // Auto-auth: if 401 and trace originally had auth, try to refresh
             // Skip if --safe: auto-auth creates side effects (login request)
-            if ($status === 401 && $auth !== '' && !$authMode && $asUser === '' && !in_array('--safe', $args, true)) {
+            if ($status === 401 && ($auth !== '' || $traceHadAuth) && !$authMode && $asUser === '' && !in_array('--safe', $args, true)) {
                 if ($isProduction) {
                     $this->write('  â›” Production mode: auto-auth disabled for safety.');
                     $this->write('  Run manually: php siro replay ' . $traceId . ' --as=email');
@@ -758,6 +824,7 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
         $dbWrites = 0;
         $httpCalls = 0;
         $queueJobs = 0;
+        $mailSent = 0;
 
         // Detect DB write operations from captured queries
         if (isset($data['queries']) && is_array($data['queries'])) {
@@ -782,10 +849,15 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
             $queueJobs = count($data['queue_jobs']);
         }
 
+        // Detect mail sent during the original request
+        if (isset($data['mail_sent']) && is_array($data['mail_sent'])) {
+            $mailSent = count($data['mail_sent']);
+        }
+
         // Detect destructive HTTP method
         $destructiveMethod = in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true);
 
-        $hasRisks = $dbWrites > 0 || $httpCalls > 0 || $queueJobs > 0 || $destructiveMethod;
+        $hasRisks = $dbWrites > 0 || $httpCalls > 0 || $queueJobs > 0 || $mailSent > 0 || $destructiveMethod;
 
         if (!$hasRisks) {
             return false;
@@ -801,9 +873,12 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
             $this->write('  Outbound HTTP:     ' . $httpCalls);
         }
         if ($queueJobs > 0) {
-            $this->write('  Queue dispatches:  ' . $queueJobs);
+            $this->write('  Queue dispatches:  ' . $queueJobs . ' (jobs will be queued again)');
         }
-        if ($destructiveMethod && $dbWrites === 0 && $httpCalls === 0 && $queueJobs === 0) {
+        if ($mailSent > 0) {
+            $this->write('  Mail sent:         ' . $mailSent . ' (mail will be sent again)');
+        }
+        if ($destructiveMethod && $dbWrites === 0 && $httpCalls === 0 && $queueJobs === 0 && $mailSent === 0) {
             $this->write('  Non-idempotent method: ' . $method);
         }
         $this->write('  ' . str_repeat('-', 40));
@@ -1699,5 +1774,45 @@ final class LogReplayCommand implements \Siro\Core\Commands\CommandInterface
             return false;
         }
         return preg_match('/[\x00-\x1F\x7F\s]/', $path) !== 1;
+    }
+
+    /**
+     * Parse a --header override: "Name: value" (preferred) or
+     * "Name=value". Returns [name, value] or null when malformed.
+     * CRLF in name/value is rejected (header injection).
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function parseHeaderOverride(string $raw): ?array
+    {
+        $raw = trim($raw);
+        if ($raw === '' || preg_match('/[\r\n]/', $raw) === 1) {
+            return null;
+        }
+        $colon = strpos($raw, ':');
+        if ($colon !== false) {
+            $name = trim(substr($raw, 0, $colon));
+            $value = trim(substr($raw, $colon + 1));
+        } else {
+            $eq = strpos($raw, '=');
+            if ($eq === false) {
+                return null;
+            }
+            $name = trim(substr($raw, 0, $eq));
+            $value = trim(substr($raw, $eq + 1));
+        }
+        if (preg_match("/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/", $name) !== 1) {
+            return null;
+        }
+        return [$name, $value];
+    }
+
+    /** True when a stored credential is only the redaction placeholder. */
+    private static function isRedactedPlaceholder(string $value): bool
+    {
+        $v = trim($value);
+        return $v === '[REDACTED]' || $v === '***REDACTED***'
+            || strcasecmp($v, 'Bearer [REDACTED]') === 0
+            || strcasecmp($v, 'Bearer ***REDACTED***') === 0;
     }
 }
