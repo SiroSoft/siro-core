@@ -73,9 +73,6 @@ final class App
         if ($this->showDebugTrace) {
             ini_set('display_errors', '1');
             error_reporting(E_ALL);
-            if ($this->traceEnabled && class_exists(Database::class)) {
-                Database::enableQueryCapture(true);
-            }
         }
 
         Config::load($this->basePath . DIRECTORY_SEPARATOR . 'config');
@@ -105,6 +102,15 @@ final class App
         }
         /** @var array<string, mixed> $dbConfig */
         Database::configure($dbConfig);
+
+        // Query capture must be enabled AFTER Database::configure():
+        // configure() derives capture state from config, so enabling it
+        // earlier was silently overwritten and traces never contained
+        // queries (UAT 2026-12-13). TRACE_ENABLED in production captures
+        // queries too — a prod trace without SQL cannot diagnose N+1.
+        if ($this->traceEnabled) {
+            Database::enableQueryCapture(true);
+        }
 
         // Lazy-boot Cache (only initializes config, no connection)
         Cache::boot($this->basePath);
@@ -329,6 +335,10 @@ final class App
         // Reset per-request state (required for long-running workers where
         // statics survive across requests: FrankenPHP, FPM workers, RoadRunner)
         TraceData::reset();
+        // Captured queries are process-static: without a per-request reset
+        // a long-running worker (php -S workers, FrankenPHP) leaks the
+        // previous request's queries into this request's trace.
+        Database::resetCapturedQueries();
         Request::resetCache();
         Http::clearCapturedCalls();
         Http::setCaptureEnabled(true);
@@ -481,6 +491,10 @@ final class App
                     'user_agent' => $userAgent,
                     'host' => $host,
                     'timestamp' => date('c'),
+                    // Microsecond request start: filemtime/timestamp have
+                    // 1-second resolution, so "latest trace" was arbitrary
+                    // when several requests landed in the same second.
+                    'timestamp_us' => (int) round($requestStartedAt * 1000000),
                 ];
 
                 // Merge enriched trace data (middleware, queries, body, exception)
@@ -531,6 +545,7 @@ final class App
                         $traceData['queries'] = array_map(function (array $q): array {
                             return [
                                 'sql' => $q['sql'],
+                                'bindings' => self::summarizeBindings($q['bindings']),
                                 'time_ms' => $q['time_ms'],
                                 'rows' => $q['rows'],
                             ];
@@ -557,6 +572,29 @@ final class App
                 Logger::debug("Boot time exceeded threshold: " . round($bootTimeMs, 2) . "ms");
             }
         }
+    }
+
+    /**
+     * Binding summary safe to store in a trace: numbers/bools/null keep
+     * their value (ids are the useful debugging signal), strings are
+     * reduced to type+length so a secret bound as a parameter can never
+     * land in the trace file.
+     *
+     * @param array<int|string, mixed> $bindings
+     * @return array<int|string, mixed>
+     */
+    public static function summarizeBindings(array $bindings): array
+    {
+        $out = [];
+        foreach ($bindings as $key => $value) {
+            $out[$key] = match (true) {
+                is_int($value), is_float($value), is_bool($value), $value === null => $value,
+                is_string($value) => '[REDACTED string len=' . strlen($value) . ']',
+                is_array($value) => '[array count=' . count($value) . ']',
+                default => '[' . get_debug_type($value) . ']',
+            };
+        }
+        return $out;
     }
 
     /**

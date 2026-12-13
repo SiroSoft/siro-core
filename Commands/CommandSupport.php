@@ -372,6 +372,65 @@ trait CommandSupport
         return null;
     }
 
+    /**
+     * Sort trace files newest-first by the request time recorded inside
+     * each trace. filemtime() has 1-second resolution: several requests
+     * in the same second tied and "latest trace" (why / api:why /
+     * log:trace) picked an arbitrary one (UAT 2026-12-13). New traces
+     * carry timestamp_us (microseconds); older traces fall back to the
+     * timestamp field, then mtime, then filename for determinism.
+     *
+     * @param array<int, string> $files
+     * @return array<int, string>
+     */
+    protected function sortTracesNewestFirst(array $files): array
+    {
+        $keys = [];
+        foreach ($files as $file) {
+            $keys[$file] = self::traceRecencyKey($file);
+        }
+        usort($files, static function (string $a, string $b) use ($keys): int {
+            if ($keys[$a] !== $keys[$b]) {
+                return $keys[$b] <=> $keys[$a];
+            }
+            $ma = filemtime($a);
+            $mb = filemtime($b);
+            $ma = $ma === false ? 0 : $ma;
+            $mb = $mb === false ? 0 : $mb;
+            if ($ma !== $mb) {
+                return $mb <=> $ma;
+            }
+            return strcmp(basename($b), basename($a));
+        });
+        return $files;
+    }
+
+    /** Microseconds since epoch of the traced request (0 when unknown). */
+    private static function traceRecencyKey(string $file): int
+    {
+        $raw = @file_get_contents($file);
+        if ($raw === false) {
+            return 0;
+        }
+        $data = json_decode($raw, true);
+        if (!is_array($data)) {
+            return 0;
+        }
+        $us = $data['timestamp_us'] ?? null;
+        if (is_numeric($us)) {
+            return (int) $us;
+        }
+        $ts = $data['timestamp'] ?? null;
+        if (is_numeric($ts)) {
+            return (int) $ts * 1000000;
+        }
+        if (is_string($ts) && $ts !== '') {
+            $parsed = strtotime($ts);
+            return $parsed === false ? 0 : $parsed * 1000000;
+        }
+        return 0;
+    }
+
     protected function getTracesDir(string $basePath): string
     {
         return $basePath . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'logs' . DIRECTORY_SEPARATOR .

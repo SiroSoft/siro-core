@@ -50,8 +50,7 @@ final class ApiWhyCommand implements \Siro\Core\Commands\CommandInterface
             return 1;
         }
 
-        usort($rawFiles, fn(string $a, string $b) => filemtime($b) <=> filemtime($a));
-        $files = $rawFiles;
+        $files = $this->sortTracesNewestFirst($rawFiles);
 
         $matchedData = null;
         $matchedTrace = '';

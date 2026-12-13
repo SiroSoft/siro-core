@@ -268,6 +268,9 @@ final class Mail
         try {
             $result = $this->sendMail();
 
+            if ($result) {
+                \Siro\Core\Debug\TraceData::addMailSent($this->to, $this->subject);
+            }
             Logger::request('MAIL', $this->to, $result ? 200 : 500, 0, '', '');
             return $result;
         } catch (RuntimeException $e) {
@@ -294,6 +297,9 @@ final class Mail
             }
 
             $result = self::resolveProvider()->send($this->payload());
+            if ($result) {
+                \Siro\Core\Debug\TraceData::addMailSent($this->to, $this->subject);
+            }
             Logger::request('MAIL', $this->to, $result ? 200 : 500, 0, '', '');
             return $result;
         } catch (Throwable) {
