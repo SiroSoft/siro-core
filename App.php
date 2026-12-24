@@ -131,8 +131,12 @@ final class App
             }
         }
 
-        // Defer Lang & Storage — they're rarely needed on every request
-        // Accessed via __call or explicit boot methods when first used
+        // Boot Storage with the explicit base path (F1): an unbooted
+        // Storage must never resolve paths against the process CWD.
+        // Boot only records config — no filesystem access happens here.
+        Storage::boot($this->basePath);
+
+        // Defer Lang — rarely needed on every request
 
         // Middleware aliases (only set if not already defined by application)
         $existingAliases = Router::getMiddlewareAliases();

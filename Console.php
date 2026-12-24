@@ -166,6 +166,8 @@ final class Console
         if (file_exists($envFile)) {
             Env::load($envFile);
         }
+        // Boot Storage with the explicit base path (F1), same as App.
+        Storage::boot($this->basePath);
         $this->discoverPackageCommands();
         $this->discoverAppCommands();
     }

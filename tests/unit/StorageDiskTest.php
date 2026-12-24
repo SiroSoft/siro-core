@@ -29,7 +29,7 @@ final class StorageDiskTest extends TestCase
         putenv('STORAGE_DRIVER=local');
         putenv('STORAGE_PATH=' . $this->storageDir);
         Storage::reset();
-        Storage::boot();
+        Storage::boot($this->base);
     }
 
     protected function tearDown(): void

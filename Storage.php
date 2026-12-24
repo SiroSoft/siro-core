@@ -40,6 +40,10 @@ final class Storage
     {
         self::$faked = false;
         self::$fakeFiles = [];
+        self::$config = [];
+        self::$driver = self::LOCAL;
+        self::$booted = false;
+        self::$basePath = null;
     }
 
     public static function fake(): void
@@ -65,17 +69,56 @@ final class Storage
     /** @var array<string, mixed> */
     private static array $config = [];
     private static string $driver = self::LOCAL;
-    /** @var array<string, string> */
-    private static array $resolvedPaths = [];
+    private static bool $booted = false;
+    private static ?string $basePath = null;
 
     /**
      * Initialize storage configuration.
+     *
+     * The base path is explicit (App/Console pass theirs) or taken from the
+     * SIRO_BASE_PATH / BASE_PATH constants. It is NEVER derived from the
+     * process working directory: under a web SAPI the CWD is deployment
+     * detail (project root under `siro serve`, public/ under CGI), and
+     * treating it as the storage root turned Storage::delete() into
+     * arbitrary file deletion (F1). A local-driver boot without any known
+     * base path therefore throws instead of guessing. The S3 driver does
+     * not need a local base.
      */
-    public static function boot(): void
+    public static function boot(?string $basePath = null): void
     {
-        self::$driver = strtolower((string) Env::get('STORAGE_DRIVER', self::LOCAL));
+        $driver = strtolower(trim((string) Env::get('STORAGE_DRIVER', self::LOCAL)));
+        if ($driver !== self::LOCAL && $driver !== self::S3) {
+            throw new RuntimeException('Unknown STORAGE_DRIVER: ' . $driver);
+        }
+        $base = $basePath;
+        if ($base === null || $base === '') {
+            $base = defined('SIRO_BASE_PATH') && is_string(SIRO_BASE_PATH) && SIRO_BASE_PATH !== ''
+                ? SIRO_BASE_PATH
+                : (defined('BASE_PATH') && is_string(BASE_PATH) && BASE_PATH !== '' ? BASE_PATH : null);
+        }
+        if ($base !== null) {
+            if (str_contains($base, "\0")) {
+                throw new RuntimeException('Invalid storage base path.');
+            }
+            $base = rtrim($base, '/\\');
+            if ($base === '') {
+                $base = DIRECTORY_SEPARATOR;
+            }
+        }
+        if ($driver === self::LOCAL && $base === null) {
+            throw new RuntimeException(
+                'Storage::boot() requires a base path (argument or SIRO_BASE_PATH/BASE_PATH constant); '
+                . 'refusing to fall back to the working directory.'
+            );
+        }
+        $storagePath = trim((string) Env::get('STORAGE_PATH', 'storage/app'));
+        if ($driver === self::LOCAL) {
+            self::validateStoragePath($storagePath, (string) $base);
+        }
+        self::$driver = $driver;
+        self::$basePath = $base;
         self::$config = [
-            'path' => (string) Env::get('STORAGE_PATH', 'storage/app'),
+            'path' => $storagePath,
             's3' => [
                 'key' => (string) Env::get('STORAGE_S3_KEY', ''),
                 'secret' => (string) Env::get('STORAGE_S3_SECRET', ''),
@@ -84,6 +127,43 @@ final class Storage
                 'endpoint' => (string) Env::get('STORAGE_S3_ENDPOINT', ''),
             ],
         ];
+        self::$booted = true;
+    }
+
+    /**
+     * STORAGE_PATH is operator configuration, not user input, but a value
+     * resolving to the project root (or above) re-arms F1. Reject
+     * empty/dot paths, any `..` segment, null bytes, and anything
+     * resolving to the base directory itself or an ancestor of it.
+     * Relative paths resolve under the base; absolute operator paths
+     * outside the project are allowed.
+     */
+    private static function validateStoragePath(string $storagePath, string $base): void
+    {
+        if ($storagePath === '' || str_contains($storagePath, "\0") || str_contains($storagePath, '\\')) {
+            throw new RuntimeException('Invalid STORAGE_PATH: ' . $storagePath);
+        }
+        $segments = array_values(array_filter(
+            explode('/', $storagePath),
+            static fn (string $seg): bool => $seg !== '' && $seg !== '.'
+        ));
+        if ($segments === [] || in_array('..', $segments, true)) {
+            throw new RuntimeException('Invalid STORAGE_PATH: ' . $storagePath);
+        }
+        $resolved = self::isAbsolutePath($storagePath)
+            ? '/' . implode('/', $segments)
+            : rtrim($base, '/') . '/' . implode('/', $segments);
+        $baseNorm = '/' . trim(str_replace('\\', '/', $base), '/');
+        if ($resolved === $baseNorm || str_starts_with($baseNorm, $resolved . '/')) {
+            throw new RuntimeException(
+                'STORAGE_PATH must not resolve to the project root or above it: ' . $storagePath
+            );
+        }
+    }
+
+    private static function isAbsolutePath(string $path): bool
+    {
+        return str_starts_with($path, '/') || preg_match('/^[A-Za-z]:[\/\\\\]/', $path) === 1;
     }
 
     /**
@@ -208,71 +288,119 @@ final class Storage
 
     // ─── Local Driver ─────────────────────────────────────
 
+    /**
+     * Resolve a managed-storage relative path to an absolute filesystem
+     * path, confined to the booted storage root.
+     *
+     * Refuses (throws) when Storage was never booted — no CWD fallback
+     * (F1) — and rejects absolute paths, `..` segments, backslash
+     * separators and null bytes outright. Confinement is realpath()
+     * with a trailing-separator prefix: symlink escapes and sibling
+     * directories sharing a name prefix (storage/app-evil) are refused.
+     * For not-yet-existing files the nearest existing ancestor is
+     * checked, catching symlinked directories.
+     */
     public static function localPath(string $path): string
     {
-        if (isset(self::$resolvedPaths[$path])) {
-            return self::$resolvedPaths[$path];
+        if (!self::$booted || self::$basePath === null) {
+            throw new RuntimeException(
+                'Storage is not booted; refusing to resolve a local path against the working directory.'
+            );
         }
+        $segments = self::validateRelativePath($path);
+        $allowedDir = self::allowedDir();
+        $fullPath = $allowedDir . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $segments);
+        self::assertConfined($fullPath, $allowedDir, $path);
+        // Lexical path, not realpath: unlink() on a symlink inside
+        // storage must remove the link, not its target.
+        return $fullPath;
+    }
 
-        $base = defined('SIRO_BASE_PATH') && is_string(SIRO_BASE_PATH) ? SIRO_BASE_PATH : (string) getcwd();
-        $base = rtrim($base, DIRECTORY_SEPARATOR);
-        $storagePath = str_replace(
-            '/',
-            DIRECTORY_SEPARATOR,
-            is_string(self::$config['path'] ?? null) ? self::$config['path'] : ''
-        );
-        $allowedDir = $base . DIRECTORY_SEPARATOR . $storagePath;
-
-        // Clean path and prevent traversal - proper canonicalization
-        $cleanPath = ltrim($path, DIRECTORY_SEPARATOR);
-        $cleanPath = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $cleanPath);
-        $segments = explode(DIRECTORY_SEPARATOR, $cleanPath);
-        $filtered = [];
-        foreach ($segments as $segment) {
-            if ($segment === '.' || $segment === '') {
+    /** @return array<int, string> clean path segments */
+    private static function validateRelativePath(string $path): array
+    {
+        if ($path === '' || str_contains($path, "\0") || str_contains($path, '\\')) {
+            throw new RuntimeException('Invalid storage path: ' . $path);
+        }
+        if (self::isAbsolutePath($path)) {
+            throw new RuntimeException('Absolute storage paths are not allowed: ' . $path);
+        }
+        $segments = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.') {
                 continue;
             }
             if ($segment === '..') {
-                if (count($filtered) === 0) {
-                    throw new RuntimeException('Path traversal detected: ' . $path);
-                }
-                array_pop($filtered);
-                continue;
-            }
-            $filtered[] = $segment;
-        }
-        $cleanPath = implode(DIRECTORY_SEPARATOR, $filtered);
-
-        $fullPath = $allowedDir . DIRECTORY_SEPARATOR . $cleanPath;
-
-        // Validate that the resolved path is within the allowed directory
-        $realPath = realpath($fullPath);
-        if ($realPath !== false) {
-            $realAllowed = realpath($allowedDir);
-            if ($realAllowed === false || !str_starts_with($realPath, $realAllowed)) {
                 throw new RuntimeException('Path traversal detected: ' . $path);
             }
-            self::$resolvedPaths[$path] = $realPath;
-            return $realPath;
+            $segments[] = $segment;
         }
+        if ($segments === []) {
+            throw new RuntimeException('Invalid storage path: ' . $path);
+        }
+        return $segments;
+    }
 
-        // For new files, validate path structure is safe without requiring realpath
-        $normalized = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $fullPath);
-        $pathSegments = explode(DIRECTORY_SEPARATOR, $normalized);
-        foreach ($pathSegments as $seg) {
-            if ($seg === '..') {
-                throw new RuntimeException('Path traversal detected: ' . $path);
+    private static function allowedDir(): string
+    {
+        $storagePath = is_string(self::$config['path'] ?? null) ? self::$config['path'] : '';
+        if ($storagePath === '' || self::$basePath === null) {
+            throw new RuntimeException('Storage is not booted with a local path.');
+        }
+        $normalized = str_replace('/', DIRECTORY_SEPARATOR, trim($storagePath, '/'));
+        return self::isAbsolutePath($storagePath)
+            ? DIRECTORY_SEPARATOR . $normalized
+            : rtrim(self::$basePath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $normalized;
+    }
+
+    private static function assertConfined(string $fullPath, string $allowedDir, string $original): void
+    {
+        $allowedReal = self::realpathOrVirtual($allowedDir);
+        $probe = $fullPath;
+        $suffix = [];
+        while (true) {
+            $real = realpath($probe);
+            if ($real !== false) {
+                break;
             }
+            $parent = dirname($probe);
+            if ($parent === $probe) {
+                throw new RuntimeException('Path traversal detected: ' . $original);
+            }
+            $suffix[] = basename($probe);
+            $probe = $parent;
         }
-        // Verify path starts with the allowed directory (string-level check)
-        $allowedNormalized = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $allowedDir);
-        $pathNormalized = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $fullPath);
-        if (!str_starts_with($pathNormalized, $allowedNormalized)) {
-            throw new RuntimeException('Path traversal detected: ' . $path);
+        $resolved = $suffix === []
+            ? $real
+            : $real . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, array_reverse($suffix));
+        if ($resolved === $allowedReal
+            || !str_starts_with($resolved, $allowedReal . DIRECTORY_SEPARATOR)) {
+            throw new RuntimeException('Path traversal detected: ' . $original);
         }
+    }
 
-        self::$resolvedPaths[$path] = $fullPath;
-        return $fullPath;
+    /**
+     * realpath() for a directory that may not exist yet (first put()):
+     * resolve nearest existing ancestor, re-append the remainder.
+     */
+    private static function realpathOrVirtual(string $dir): string
+    {
+        $probe = $dir;
+        $suffix = [];
+        while (true) {
+            $real = realpath($probe);
+            if ($real !== false) {
+                return $suffix === []
+                    ? $real
+                    : $real . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, array_reverse($suffix));
+            }
+            $parent = dirname($probe);
+            if ($parent === $probe) {
+                return $dir;
+            }
+            $suffix[] = basename($probe);
+            $probe = $parent;
+        }
     }
 
     private static function localPut(string $path, string $content): bool
@@ -314,8 +442,17 @@ final class Storage
             }
             return false;
         }
+        // Defense in depth (F1): even inside the managed root, never
+        // delete environment files or SQLite databases (incl. WAL/SHM/
+        // journal sidecars). The default DB lives next to managed
+        // storage, so a stored path of "database.sqlite" must be inert.
+        $basename = strtolower(basename(str_replace('\\', '/', $path)));
+        if (str_starts_with($basename, '.env')
+            || preg_match('/\.sqlite($|-)/', $basename) === 1) {
+            throw new RuntimeException('Refusing to delete protected file: ' . $path);
+        }
         $fullPath = self::localPath($path);
-        if (!is_file($fullPath)) {
+        if (!is_file($fullPath) && !is_link($fullPath)) {
             return false;
         }
 
@@ -340,7 +477,14 @@ final class Storage
      */
     private static function localFiles(string $directory): array
     {
-        $fullPath = self::localPath($directory);
+        if ($directory === '') {
+            if (!self::$booted || self::$basePath === null) {
+                throw new RuntimeException('Storage is not booted.');
+            }
+            $fullPath = self::allowedDir();
+        } else {
+            $fullPath = self::localPath($directory);
+        }
         if (!is_dir($fullPath)) {
             return [];
         }

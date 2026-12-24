@@ -422,7 +422,12 @@ final class Response
      */
     public static function downloadFromStorage(string $path, ?string $filename = null): self
     {
-        $fullPath = Storage::localPath($path);
+        try {
+            $fullPath = Storage::localPath($path);
+        } catch (RuntimeException) {
+            // Traversal / unbooted storage: indistinguishable from missing.
+            return self::error('File not found', 404);
+        }
 
         if (!file_exists($fullPath) || !is_readable($fullPath)) {
             return self::error('File not found', 404);

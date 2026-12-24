@@ -307,7 +307,7 @@ final class SecurityTest extends TestCase
         putenv('STORAGE_DRIVER=local');
         putenv('STORAGE_PATH=' . $storageDir);
         Storage::reset();
-        Storage::boot();
+        Storage::boot($base);
 
         try {
             $inside = Storage::localPath('sub/file.txt');
