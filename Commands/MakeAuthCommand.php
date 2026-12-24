@@ -612,6 +612,9 @@ final class AuthController
         if (!$this->userService->incrementTokenVersion($userId)) {
             return Response::error('Unable to revoke token', 500);
         }
+        // F2: bumping token_version alone does not kill refresh tokens —
+        // verifyAndRotate would mint a fresh pair at the new version.
+        $this->refreshTokenService->revokeAllForUser($userId);
 
         return Response::success(null, 'Logout successful. Token revoked.');
     }
@@ -874,6 +877,14 @@ final class UserService
             'token_version' => $currentVersion + 1,
         ]);
 
+        // F2: revoke every outstanding refresh token on password reset.
+        $rawId = $userData['id'] ?? 0;
+        if (is_numeric($rawId) && (int) $rawId > 0) {
+            DB::table('refresh_tokens')
+                ->where('user_id', '=', (int) $rawId)
+                ->update(['revoked' => 1]);
+        }
+
         return true;
     }
 
@@ -970,6 +981,16 @@ final class RefreshTokenService
             ->first();
 
         if ($stored === null) return null;
+
+        // F2: a refresh token minted before logout/password-reset (older
+        // token_version) must not rotate into a fresh pair.
+        $rawVer = $claims['ver'] ?? 0;
+        if (!is_numeric($rawVer) || (int) $rawVer !== $this->userService->getTokenVersion($userId)) {
+            DB::table('refresh_tokens')
+                ->where('jti', '=', $jti)
+                ->update(['revoked' => 1]);
+            return null;
+        }
 
         DB::table('refresh_tokens')
             ->where('jti', '=', $jti)

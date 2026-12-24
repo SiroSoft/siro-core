@@ -138,6 +138,11 @@ final class UploadedFile
             throw new \RuntimeException('File type not allowed: .' . $ext . ' (allowed: ' .
                 implode(', ', self::ALLOWED_EXTENSIONS) . ')');
         }
+        if (str_contains($directory, "\0") || str_contains($directory, '\\')
+            || str_starts_with($directory, '/')
+            || in_array('..', explode('/', $directory), true)) {
+            throw new RuntimeException('Invalid upload directory: ' . $directory);
+        }
         $path = $directory . '/' . $filename;
 
         if ($useStorage) {
@@ -165,7 +170,11 @@ final class UploadedFile
         }
 
         $realPublicDir = realpath($publicDir);
-        if ($realPublicDir === false || !str_starts_with($realPublicDir, $realStoragePublicRoot)) {
+        // Trailing-separator prefix: a sibling like storage/public-evil
+        // must not pass for storage/public (F1 family).
+        if ($realPublicDir === false
+            || ($realPublicDir !== $realStoragePublicRoot
+                && !str_starts_with($realPublicDir, $realStoragePublicRoot . DIRECTORY_SEPARATOR))) {
             throw new RuntimeException('Directory path resolves outside allowed storage area');
         }
 

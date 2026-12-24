@@ -42,7 +42,7 @@ final class StorageS3Test extends TestCase
         putenv('STORAGE_S3_ENDPOINT');
         putenv('STORAGE_PATH');
         Storage::reset();
-        Storage::boot(); // restore local driver
+        Storage::boot(dirname(__DIR__, 2)); // restore local driver
         parent::tearDown();
     }
 

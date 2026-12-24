@@ -94,7 +94,7 @@ final class Post161HttpTest extends TestCase
         putenv('STORAGE_S3_BUCKET');
         putenv('STORAGE_S3_ENDPOINT');
         Storage::reset();
-        Storage::boot();
+        Storage::boot(dirname(__DIR__, 2));
         @unlink($this->s3LogFile);
         parent::tearDown();
     }
