@@ -1,6 +1,8 @@
 # Changelog — siro-core
 
-## Unreleased
+## v1.6.7 (2026-12-24)
+
+Security patch release (audit 2026-12-24, findings F1 + F2 template).
 
 ### Security
 - **F1 — arbitrary file deletion via unbooted Storage (fixed):** `Storage` was never booted by `App`/`Console`, and `Storage::localPath()` fell back to the process working directory as the allowed root, so a stored path such as `.env`, `storage/app/database.sqlite` (CWD = project root under `siro serve`) or `index.php` (CWD = `public/` under CGI) could be unlinked through any feature deleting a user-controlled stored path. `App::boot()` and `Console` now boot Storage with the explicit base path; `Storage::boot(?string $basePath = null)` resolves base from the argument or `SIRO_BASE_PATH`/`BASE_PATH` and **throws** for the local driver when no base is known — there is no CWD fallback. `localPath()` rejects absolute paths, `..` segments, backslashes and null bytes, and confines via realpath + trailing-separator prefix (symlink and sibling-prefix escapes refused). `Storage::delete()` additionally refuses `.env*` and `*.sqlite{,-wal,-shm,-journal}` even inside the managed root, and `STORAGE_PATH` values resolving to the project root or above are rejected at boot. `reset()` now clears boot state. Upgrade note: code calling `Storage::boot()` with no argument and no base-path constant must pass the base path (apps booted through `App`/`Console` need no change); set `STORAGE_PATH=storage/app/uploads` to keep managed files separate from the SQLite database. Regression matrix: `StorageSecurityF1Test`.
