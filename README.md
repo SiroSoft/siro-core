@@ -218,7 +218,7 @@ for methodology and real HTTP throughput numbers.
 | Project | Description |
 |---------|-------------|
 | [SiroPHP](https://github.com/SiroSoft/SiroPHP) | Full project skeleton — 7 controllers, 462 tests |
-| [siro-mcp-server](https://github.com/SiroSoft/siro-mcp-server-) | Optional AI agent integration — Claude/GPT/Copilot |
+| [siro-mcp-server](https://github.com/SiroSoft/siro-mcp-server) | Optional AI agent integration — Claude/GPT/Copilot |
 
 ---
 
