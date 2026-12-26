@@ -8,7 +8,7 @@
 
 [![PHP 8.4+](https://img.shields.io/badge/php-%3E%3D8.4-brightgreen.svg)](https://php.net)
 [![PHPStan](https://img.shields.io/badge/PHPStan-Level%20Max-brightgreen)](https://phpstan.org)
-[![Tests](https://img.shields.io/badge/tests-22K%2B%20pass-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-24%2C158%20measured%204%20Dec%202026-brightgreen)](tests/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 </div>
@@ -71,7 +71,7 @@ php siro test:regression                                       # catch regressio
 Every failed request writes a **trace** (request, response, SQL, outbound HTTP, timing, exception).
 Before replaying, Siro **analyzes the trace for side-effect risks** — DB writes, external HTTP calls, queued jobs.
 Risky traces are blocked by default and require `--force` to execute.
-Replay it, diff it, turn it into a test. No other PHP framework does this.
+Replay it, diff it, turn it into a test — built into the framework, not bolted on as a separate service.
 
 ---
 
@@ -115,7 +115,7 @@ php siro api:why POST /api/orders
   → Replay blocked by default. Use --force to execute.
 ```
 
-One command. Full context. Risk-aware replay. No other framework has this flow.
+One command. Full context. Risk-aware replay.
 
 ---
 
@@ -161,7 +161,7 @@ php siro fix                 # Fix & auto-test
 | **Router** | O(1) static dispatch, regex dynamic, groups, middleware pipeline, PHP 8 Attributes |
 | **ORM** | Active Record, HasOne/HasMany/BelongsTo/BelongsToMany, eager loading, soft deletes, identity map, N+1 detection |
 | **Auth** | JWT (HS256/RS256), key rotation, per-token revocation, refresh rotation, API keys, RBAC |
-| **Security** | CSP, CSRF, CORS, rate limiting (Redis/file), audit logging, OWASP Top 10 mitigated |
+| **Security** | CSP + security headers, CSRF, CORS, rate limiting (Redis/file), audit logging — controls mapped to OWASP Top 10 categories (hardening, not a compliance certification) |
 | **CLI** | 105 commands: `make:crud`, `migrate`, `db:why`, `api:why`, `log:replay`, `test:regression`, `fix` |
 | **Debug** | Side-effect-aware request replay, outbound HTTP tracing, queue correlation, trace search (IP/path/status/time), `api:why`, `db:why`, N+1 detection, log sanitization |
 | **Database** | Query Builder, Schema Builder, migrations, SQLite/MySQL/PostgreSQL, pagination, row locking |
@@ -181,7 +181,7 @@ php siro fix                 # Fix & auto-test
 In-process re-boot (Linux, PHP 8.4, OPcache, no xdebug):  ~0.5 ms avg
   (min ~0.4 ms; ~6.5 ms avg with xdebug loaded)
 Fresh-process cold start (interpreter + autoload + boot):  ~85–120 ms
-Route dispatch (full, pre-built request):                 ~0.06 ms (~16K ops/sec)
+Route dispatch (in-process, pre-built request):           ~0.06 ms (~16K ops/sec, microbenchmark — not HTTP throughput)
 Memory (framework baseline, peak):                        ~4 MB allocated
 ```
 
@@ -200,7 +200,7 @@ for methodology and real HTTP throughput numbers.
 | Gate | Result |
 |------|--------|
 | PHPStan (Level Max) | **0 errors** |
-| Unit + Integration tests | **24,158 tests / 48,298 assertions — 0 failures** (verified gate on the coverage round, 4 Dec 2026; v1.6.1 released at 22,940 / 42,808) |
+| Unit + Integration tests | **24,158 tests / 48,298 assertions — 0 failures** (last full gate measured 4 Dec 2026, before the v1.6.7 security release; not re-counted for v1.6.7. v1.6.1 released at 22,940 / 42,808) |
 | Mutation testing | MSI **~83%** (Auth 82%, Middleware 83%) — baseline measured at v0.40.0 (20 Aug 2026), not re-measured at v1.6.1; see [COVERAGE.md](COVERAGE.md) |
 | Composer audit | **0 vulnerabilities** |
 
@@ -217,7 +217,7 @@ for methodology and real HTTP throughput numbers.
 
 | Project | Description |
 |---------|-------------|
-| [SiroPHP](https://github.com/SiroSoft/SiroPHP) | Full project skeleton — 7 controllers, 462 tests |
+| [SiroPHP](https://github.com/SiroSoft/SiroPHP) | Full project skeleton — 7 controllers, 771 tests (skeleton v1.2.2, verified 2026-12-11) |
 | [siro-mcp-server](https://github.com/SiroSoft/siro-mcp-server) | Optional AI agent integration — Claude/GPT/Copilot |
 
 ---
