@@ -322,7 +322,18 @@ final class CoverageLaneDOAuth2Test extends TestCase
         // Local MySQL root is auth_socket-only, so TCP root logins fail here.
         // The test creates its own throwaway TCP user + database through the
         // unix socket and drops both afterwards; nothing persists.
-        $admin = new \PDO('mysql:unix_socket=/var/run/mysqld/mysqld.sock', 'root', '');
+        try {
+            $admin = new \PDO('mysql:unix_socket=/var/run/mysqld/mysqld.sock', 'root', '');
+        } catch (\PDOException) {
+            try {
+                // CI MySQL service container: TCP root with empty password,
+                // no unix socket on the runner.
+                $admin = new \PDO('mysql:host=127.0.0.1;port=3306', 'root', '');
+            } catch (\PDOException) {
+                $this->markTestSkipped('MySQL not available (no socket, no 127.0.0.1:3306)');
+            }
+        }
+        $admin->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
         $admin->exec('DROP DATABASE IF EXISTS siro_cov_lane_d_oauth');
         $admin->exec('DROP USER IF EXISTS \'cov_lane_d\'@\'127.0.0.1\'');
         $admin->exec('CREATE DATABASE siro_cov_lane_d_oauth');

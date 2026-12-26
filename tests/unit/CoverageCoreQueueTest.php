@@ -266,11 +266,17 @@ final class CoverageCoreQueueTest extends TestCase
     {
         $this->assertSame('db', Queue::driverName());
         $this->setQueueDriver('redis');
-        $this->assertSame('redis', Queue::driverName());
+        // driverName() falls back to 'db' when Redis is unreachable
+        // (by design); only assert 'redis' with a live server.
+        $expected = $this->redis() !== null ? 'redis' : 'db';
+        $this->assertSame($expected, Queue::driverName());
     }
 
     public function testGetRedisDriverAvailable(): void
     {
+        if ($this->redis() === null) {
+            $this->markTestSkipped('Redis unavailable.');
+        }
         $driver = self::invokeStatic('getRedisDriver');
         $this->assertInstanceOf(RedisQueueDriver::class, $driver);
         $this->assertTrue($driver->isAvailable());
@@ -720,6 +726,9 @@ final class CoverageCoreQueueTest extends TestCase
 
     public function testDeadLetterPayloadDirect(): void
     {
+        if ($this->redis() === null) {
+            $this->markTestSkipped('Redis unavailable.');
+        }
         $driver = new RedisQueueDriver();
         self::invokeStatic('deadLetterPayload', $driver, 'raw-CovLaneB-dead', 'covb test reason');
         $failed = Queue::getFailedJobs();

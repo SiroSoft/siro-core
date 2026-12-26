@@ -405,7 +405,11 @@ PHP);
 
     public function testMigrateFreshOnMysql(): void
     {
-        $root = new PDO('mysql:host=localhost;dbname=mysql', 'root', '');
+        try {
+            $root = new PDO('mysql:host=127.0.0.1;port=3306;dbname=mysql', 'root', '');
+        } catch (\PDOException) {
+            $this->markTestSkipped('MySQL not available at 127.0.0.1:3306');
+        }
         $root->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $root->exec('CREATE DATABASE IF NOT EXISTS `siro_cov_a`');
         try {
@@ -414,7 +418,7 @@ PHP);
             $root->exec('CREATE TABLE stray (id INT PRIMARY KEY)');
             file_put_contents(
                 $this->tempDir . '/config/database.php',
-                "<?php return ['driver' => 'mysql', 'host' => 'localhost', 'port' => 3306,"
+                "<?php return ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => 3306,"
                 . " 'database' => 'siro_cov_a', 'username' => 'root', 'password' => ''];"
             );
             $this->writeEnv("APP_ENV=local\nDB_CONNECTION=mysql\n");

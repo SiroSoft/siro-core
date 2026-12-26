@@ -676,7 +676,9 @@ final class CoverageCoreRuntimeTest extends TestCase
         $this->assertIsInt($port);
         $this->assertGreaterThanOrEqual(3306, $port);
         $this->assertLessThanOrEqual(3400, $port);
-        $this->assertNotSame(3306, $port); // system MySQL occupies 3306
+        // findFreePort must return a port that is actually free on this
+        // host (CI runners have no MySQL on 3306, dev hosts may).
+        $this->assertFalse(self::invokeStatic(RuntimeManager::class, 'isPortOpen', $port));
 
         [$sock, $openPort] = $this->openListeningSocket();
         try {
@@ -786,11 +788,12 @@ final class CoverageCoreRuntimeTest extends TestCase
 
     public function testDownloadFailureLeavesNoFile(): void
     {
-        // Direct egress is blocked in this sandbox, so the download fails
-        // at transport; the destination must not be left behind.
+        // A closed local port fails at transport on every host (CI
+        // runners have internet egress, so example.com would succeed
+        // there); the destination must not be left behind.
         $dest = $this->home . DIRECTORY_SEPARATOR . 'page.html';
         ob_start();
-        $result = self::invokeStatic(RuntimeManager::class, 'download', 'http://example.com/', $dest);
+        $result = self::invokeStatic(RuntimeManager::class, 'download', 'http://127.0.0.1:59998/page.html', $dest);
         ob_end_clean();
         $this->assertFalse($result);
         $this->assertFileDoesNotExist($dest);

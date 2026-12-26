@@ -37,8 +37,19 @@ final class CoverageLaneDQueueRedisTest extends TestCase
             $this->savedServerEnv[$key] = getenv($key);
         }
         $this->queue = 'cov-lane-d-q-' . uniqid('', true);
+        if (!extension_loaded('redis')) {
+            $this->markTestSkipped('Redis extension not available');
+        }
         $this->raw = new \Redis();
-        $connected = $this->raw->connect('127.0.0.1', 6379, 1.0);
+        try {
+            $connected = $this->raw->connect('127.0.0.1', 6379, 1.0);
+        } catch (\RedisException) {
+            // phpredis throws on a refused connection instead of
+            // returning false; CI jobs without a Redis service
+            // (macOS/Windows matrix) must skip, not error. Jobs with
+            // the service (Coverage, Release Gate) run these live.
+            $connected = false;
+        }
         if (!$connected) {
             $this->markTestSkipped('Redis not available');
         }

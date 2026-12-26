@@ -99,7 +99,13 @@ final class CoverageCommandsDbTest extends TestCase
     /** @return array{0: array<string, mixed>, 1: PDO} mysql config + root PDO on siro_cov_a */
     private function mysqlSetup(): array
     {
-        $root = new PDO('mysql:host=localhost;dbname=mysql', 'root', '');
+        try {
+            // 127.0.0.1 (TCP), not localhost (unix socket): the CI MySQL
+            // service container is reachable over TCP only.
+            $root = new PDO('mysql:host=127.0.0.1;port=3306;dbname=mysql', 'root', '');
+        } catch (\PDOException) {
+            $this->markTestSkipped('MySQL not available at 127.0.0.1:3306');
+        }
         $root->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $root->exec('CREATE DATABASE IF NOT EXISTS `siro_cov_a`');
         $this->mysqlRoot = $root;
@@ -111,7 +117,7 @@ final class CoverageCommandsDbTest extends TestCase
         $root->exec("INSERT INTO widgets (name, qty) VALUES ('alpha', 3), ('beta', 7)");
         $config = [
             'driver' => 'mysql',
-            'host' => 'localhost',
+            'host' => '127.0.0.1',
             'port' => 3306,
             'database' => 'siro_cov_a',
             'username' => 'root',
