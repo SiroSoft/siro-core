@@ -322,14 +322,29 @@ final class CoverageLaneDOAuth2Test extends TestCase
         // Local MySQL root is auth_socket-only, so TCP root logins fail here.
         // The test creates its own throwaway TCP user + database through the
         // unix socket and drops both afterwards; nothing persists.
-        $admin = new \PDO('mysql:unix_socket=/var/run/mysqld/mysqld.sock', 'root', '');
+        try {
+            $admin = new \PDO('mysql:unix_socket=/var/run/mysqld/mysqld.sock', 'root', '');
+        } catch (\PDOException) {
+            try {
+                // CI MySQL service container: TCP root with empty password,
+                // no unix socket on the runner.
+                $admin = new \PDO('mysql:host=127.0.0.1;port=3306', 'root', '');
+            } catch (\PDOException) {
+                $this->markTestSkipped('MySQL not available (no socket, no 127.0.0.1:3306)');
+            }
+        }
+        $admin->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
         $admin->exec('DROP DATABASE IF EXISTS siro_cov_lane_d_oauth');
-        $admin->exec('DROP USER IF EXISTS \'cov_lane_d\'@\'127.0.0.1\'');
+        $admin->exec('DROP USER IF EXISTS \'cov_lane_d\'@\'%\'');
         $admin->exec('CREATE DATABASE siro_cov_lane_d_oauth');
         $admin->exec(
-            'CREATE USER \'cov_lane_d\'@\'127.0.0.1\' IDENTIFIED WITH mysql_native_password BY \'cov-lane-d-test\''
+            // Host '%' not '127.0.0.1': CI service containers NAT the
+            // runner as 172.x, so a 127.0.0.1 account is denied.
+            // Default auth plugin (caching_sha2_password): MySQL 8.4
+            // disables mysql_native_password, naming it errors 1524.
+            'CREATE USER \'cov_lane_d\'@\'%\' IDENTIFIED BY \'cov-lane-d-test\''
         );
-        $admin->exec('GRANT ALL PRIVILEGES ON siro_cov_lane_d_oauth.* TO \'cov_lane_d\'@\'127.0.0.1\'');
+        $admin->exec('GRANT ALL PRIVILEGES ON siro_cov_lane_d_oauth.* TO \'cov_lane_d\'@\'%\'');
         try {
             Database::purgeAll();
             Database::configure([
@@ -364,7 +379,7 @@ final class CoverageLaneDOAuth2Test extends TestCase
         } finally {
             Database::purgeAll();
             $admin->exec('DROP DATABASE IF EXISTS siro_cov_lane_d_oauth');
-            $admin->exec('DROP USER IF EXISTS \'cov_lane_d\'@\'127.0.0.1\'');
+            $admin->exec('DROP USER IF EXISTS \'cov_lane_d\'@\'%\'');
             $admin = null;
             $this->setUpOAuth2();
         }

@@ -564,7 +564,11 @@ PHP
         [$exit, $output] = $this->runCmd(['Widget']);
         $this->assertSame(0, $exit, $output);
         $this->assertFileExists($this->basePath . '/tests/feature/WidgetTest.php');
-        $this->assertFileDoesNotExist($this->basePath . '/tests/Feature/WidgetTest.php');
+        if (PHP_OS_FAMILY === 'Linux') {
+            // Case-insensitive filesystems (macOS/Windows) resolve
+            // tests/Feature to the same directory as tests/feature.
+            $this->assertFileDoesNotExist($this->basePath . '/tests/Feature/WidgetTest.php');
+        }
         $this->assertStringContainsString('Generated: tests/feature/WidgetTest.php', $output);
         $test = (string) file_get_contents($this->basePath . '/tests/feature/WidgetTest.php');
         $this->assertStringContainsString("'/api/widget'", $test);

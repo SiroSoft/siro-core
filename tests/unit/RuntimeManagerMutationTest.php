@@ -74,7 +74,7 @@ final class RuntimeManagerMutationTest extends TestCase
     {
         $m = new RuntimeManager();
         $res = $m->detectExistingMySQL();
-        $this->assertIsInt($res);
+        $this->assertTrue($res === null || $res === 3306 || $res === 3307);
     }
 
     public function testDbStatus(): void
@@ -88,6 +88,13 @@ final class RuntimeManagerMutationTest extends TestCase
     public function testInstallMySQLDetectsExisting(): void
     {
         $m = new RuntimeManager();
+        if ($m->detectExistingMySQL() === null) {
+            // Otherwise installMySQL() downloads MySQL (Windows) or
+            // brew/apt-installs it and starts a real mysqld — not a
+            // unit-test path; on Windows the started mysqld inherits
+            // the shell_exec pipe and hangs the suite (27 Dec 2026).
+            $this->markTestSkipped('No MySQL/MariaDB listening on 3306 on this host');
+        }
         $res = $m->installMySQL();
         $this->assertArrayHasKey('success', $res);
     }

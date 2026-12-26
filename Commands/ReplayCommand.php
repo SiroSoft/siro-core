@@ -55,5 +55,4 @@ final class ReplayCommand implements \Siro\Core\Commands\CommandInterface
         $console = new \Siro\Core\Console($this->basePath);
         return $console->run($consoleArgs);
     }
-
 }

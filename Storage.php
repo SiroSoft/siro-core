@@ -373,8 +373,10 @@ final class Storage
         $resolved = $suffix === []
             ? $real
             : $real . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, array_reverse($suffix));
-        if ($resolved === $allowedReal
-            || !str_starts_with($resolved, $allowedReal . DIRECTORY_SEPARATOR)) {
+        if (
+            $resolved === $allowedReal
+            || !str_starts_with($resolved, $allowedReal . DIRECTORY_SEPARATOR)
+        ) {
             throw new RuntimeException('Path traversal detected: ' . $original);
         }
     }
@@ -447,8 +449,10 @@ final class Storage
         // journal sidecars). The default DB lives next to managed
         // storage, so a stored path of "database.sqlite" must be inert.
         $basename = strtolower(basename(str_replace('\\', '/', $path)));
-        if (str_starts_with($basename, '.env')
-            || preg_match('/\.sqlite($|-)/', $basename) === 1) {
+        if (
+            str_starts_with($basename, '.env')
+            || preg_match('/\.sqlite($|-)/', $basename) === 1
+        ) {
             throw new RuntimeException('Refusing to delete protected file: ' . $path);
         }
         $fullPath = self::localPath($path);

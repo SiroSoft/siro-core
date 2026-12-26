@@ -138,3 +138,14 @@ e2cb5385cd42c663bccbd969b131f480aa4b298d:tests/unit/MigrateFreshProdGuardTest.ph
 e2cb5385cd42c663bccbd969b131f480aa4b298d:tests/unit/MigrateFreshRerecordTest.php:generic-api-key:44
 e2cb5385cd42c663bccbd969b131f480aa4b298d:tests/unit/SeedCommandNamespaceTest.php:generic-api-key:30
 e2cb5385cd42c663bccbd969b131f480aa4b298d:tests/unit/SeedCommandNamespaceTest.php:generic-api-key:45
+
+# 2026-12-27 audit: 5 further generic-api-key findings from the 4 Dec
+# coverage lanes, all verified fake test-fixture literals (JWT/password
+# placeholders in tests/; Patch163 file since removed from HEAD, finding
+# is history-only) — no real credential. Fingerprints from run
+# 51902591138's gitleaks-report artifact.
+f598f5deb05fbb6588e8fb8c7107b08b5f9cfa5c:tests/unit/Patch163SessionPgsqlTest.php:generic-api-key:175
+5b2cd4708a60134b4f24f34c68e9cb944c833355:tests/unit/CoverageLaneDMiddlewareTest.php:generic-api-key:34
+90bb87aba582e6961bdcf5f7061c923244ce86af:tests/cli/CoverageCommandsMiscTest.php:generic-api-key:87
+90bb87aba582e6961bdcf5f7061c923244ce86af:tests/cli/CoverageCommandsMiscTest.php:generic-api-key:157
+90bb87aba582e6961bdcf5f7061c923244ce86af:tests/cli/CoverageCommandsMiscTest.php:generic-api-key:170

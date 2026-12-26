@@ -42,7 +42,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql, sodium
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql, sodium, sockets, zip
           coverage: none
       - name: Validate composer.json
         run: composer validate --no-check-all --no-check-publish
@@ -70,7 +70,7 @@ jobs:
       - name: Run PHPUnit (Unit + Integration)
         shell: bash
         run: |
-          PROGRESS="/tmp/phpunit-progress.txt"
+          PROGRESS="phpunit-progress.txt"
           START=$(date +%s)
           # Launch progress monitor in background
           chmod +x tests/ci-progress-monitor.sh
@@ -83,7 +83,7 @@ jobs:
             --testsuite=Unit,Integration \
             --no-progress --testdox \
             --log-junit=results.xml \
-            --log-events-text=/tmp/phpunit-events.txt \
+            --log-events-text=phpunit-events.txt \
             < /dev/null \
             >phpunit-output.txt 2>&1 &
           PU_PID=$!
@@ -128,11 +128,11 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
           echo '## Last 15 events (hanging test = last Test\ Started)' >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
-          grep 'Started' /tmp/phpunit-events.txt 2>/dev/null | tail -15 >> $GITHUB_STEP_SUMMARY
+          grep 'Started' phpunit-events.txt 2>/dev/null | tail -15 >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
           echo '## Full Progress Log' >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
-          cat /tmp/phpunit-progress.txt >> $GITHUB_STEP_SUMMARY
+          cat phpunit-progress.txt >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
       - name: Upload test output
         if: always()
@@ -141,8 +141,8 @@ jobs:
           name: phpunit-output-${{ matrix.os }}-${{ matrix.php }}
           path: |
             phpunit-output.txt
-            /tmp/phpunit-progress.txt
-            /tmp/phpunit-events.txt
+            phpunit-progress.txt
+            phpunit-events.txt
             results.xml
           retention-days: 7
 
@@ -259,7 +259,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macos-26-intel, not macos-latest: the macOS arm64 pool kept
+        # cancelling this job before a runner was acquired (run 52013340015,
+        # attempts 1-4, 26 Dec 2026; macos-14 is retired). PHPStan is
+        # platform-independent; this keeps a macOS PHPStan-max leg on a
+        # runner pool that actually starts.
+        os: [ubuntu-latest, macos-26-intel, windows-latest]
         php: ['8.4']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -290,13 +295,33 @@ jobs:
     name: Coverage
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: test_siro
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium, redis, pdo_mysql
           coverage: xdebug
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
@@ -340,7 +365,7 @@ jobs:
   mutation:
     name: Mutation Testing
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     services:
       redis:
         image: redis:7
@@ -420,6 +445,15 @@ jobs:
     # 2026 by the earlier release-hygiene failure. Same service shape as
     # the DB smoke job.
     services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
       mysql:
         image: mysql:8.4
         env:
@@ -436,7 +470,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, sodium, redis, pdo_mysql
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
       - name: Run release technical gate

@@ -40,6 +40,7 @@ final class CoverageCommandsDbTest extends TestCase
         Env::reset();
         if ($this->mysqlDbCreated && $this->mysqlRoot !== null) {
             $this->mysqlRoot->exec('DROP DATABASE IF EXISTS `siro_cov_a`');
+            $this->mysqlRoot->exec("DROP USER IF EXISTS 'cov_backup'@'%'");
         }
         $this->mysqlRoot = null;
         $this->rrmdir($this->tempDir);
@@ -99,7 +100,13 @@ final class CoverageCommandsDbTest extends TestCase
     /** @return array{0: array<string, mixed>, 1: PDO} mysql config + root PDO on siro_cov_a */
     private function mysqlSetup(): array
     {
-        $root = new PDO('mysql:host=localhost;dbname=mysql', 'root', '');
+        try {
+            // 127.0.0.1 (TCP), not localhost (unix socket): the CI MySQL
+            // service container is reachable over TCP only.
+            $root = new PDO('mysql:host=127.0.0.1;port=3306;dbname=mysql', 'root', '');
+        } catch (\PDOException) {
+            $this->markTestSkipped('MySQL not available at 127.0.0.1:3306');
+        }
         $root->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $root->exec('CREATE DATABASE IF NOT EXISTS `siro_cov_a`');
         $this->mysqlRoot = $root;
@@ -111,7 +118,7 @@ final class CoverageCommandsDbTest extends TestCase
         $root->exec("INSERT INTO widgets (name, qty) VALUES ('alpha', 3), ('beta', 7)");
         $config = [
             'driver' => 'mysql',
-            'host' => 'localhost',
+            'host' => '127.0.0.1',
             'port' => 3306,
             'database' => 'siro_cov_a',
             'username' => 'root',
@@ -155,7 +162,7 @@ final class CoverageCommandsDbTest extends TestCase
         [$code, $out] = $this->runCmd(new DbHealthCommand($this->tempDir), []);
         $this->assertSame(0, $code);
         $this->assertStringContainsString('MySQL Health', $out);
-        $this->assertStringContainsString('Version:  8.0.', $out);
+        $this->assertMatchesRegularExpression('/Version:\s+8\.\d+\./', $out);
         $this->assertStringContainsString('Tables:   1', $out);
         $this->assertStringContainsString('Largest tables:', $out);
         $this->assertStringContainsString('widgets', $out);
@@ -469,7 +476,13 @@ final class CoverageCommandsDbTest extends TestCase
 
     public function testDbBackupMysqlWithPasswordWritesDefaultsFile(): void
     {
-        [$config] = $this->mysqlSetup();
+        [$config, $root] = $this->mysqlSetup();
+        // A real account with this password: root's password is empty
+        // in CI, so a made-up 'secret' for root is denied by mysqldump.
+        $root->exec("DROP USER IF EXISTS 'cov_backup'@'%'");
+        $root->exec("CREATE USER 'cov_backup'@'%' IDENTIFIED BY 'secret'");
+        $root->exec("GRANT ALL PRIVILEGES ON siro_cov_a.* TO 'cov_backup'@'%'");
+        $config['username'] = 'cov_backup';
         $config['password'] = 'secret';
         $this->writeConfig($config);
         [$code, $out] = $this->runCmd(new DbBackupCommand($this->tempDir), []);
