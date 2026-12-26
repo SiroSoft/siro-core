@@ -198,9 +198,10 @@ final class CoverageLaneDBackupTest extends TestCase
         $goneDb = $goneDir . DIRECTORY_SEPARATOR . 'app.db';
         $pdo2 = new PDO('sqlite:' . $goneDb);
         $pdo2->exec('CREATE TABLE t (id INTEGER)');
+        $pdo2 = null; // Windows locks open SQLite files; close before unlink
         @unlink($goneDb);
         rmdir($goneDir);
-        $manager = new BackupManager($pdo2, $goneDb);
+        $manager = new BackupManager(new PDO('sqlite::memory:'), $goneDb);
         $restored = $manager->restore($result['path']);
         $this->assertFalse($restored['success']);
         $this->assertStringContainsString('Could not copy backup', $restored['message']);

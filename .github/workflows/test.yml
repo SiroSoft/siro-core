@@ -42,7 +42,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
-          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql, sodium
+          extensions: pdo, pdo_sqlite, sqlite3, json, mbstring, openssl, fileinfo, curl, pdo_mysql, sodium, sockets, zip
           coverage: none
       - name: Validate composer.json
         run: composer validate --no-check-all --no-check-publish

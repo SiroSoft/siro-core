@@ -40,6 +40,7 @@ final class CoverageCommandsDbTest extends TestCase
         Env::reset();
         if ($this->mysqlDbCreated && $this->mysqlRoot !== null) {
             $this->mysqlRoot->exec('DROP DATABASE IF EXISTS `siro_cov_a`');
+            $this->mysqlRoot->exec("DROP USER IF EXISTS 'cov_backup'@'127.0.0.1'");
         }
         $this->mysqlRoot = null;
         $this->rrmdir($this->tempDir);
@@ -161,7 +162,7 @@ final class CoverageCommandsDbTest extends TestCase
         [$code, $out] = $this->runCmd(new DbHealthCommand($this->tempDir), []);
         $this->assertSame(0, $code);
         $this->assertStringContainsString('MySQL Health', $out);
-        $this->assertStringContainsString('Version:  8.0.', $out);
+        $this->assertMatchesRegularExpression('/Version:\s+8\.\d+\./', $out);
         $this->assertStringContainsString('Tables:   1', $out);
         $this->assertStringContainsString('Largest tables:', $out);
         $this->assertStringContainsString('widgets', $out);
@@ -475,7 +476,13 @@ final class CoverageCommandsDbTest extends TestCase
 
     public function testDbBackupMysqlWithPasswordWritesDefaultsFile(): void
     {
-        [$config] = $this->mysqlSetup();
+        [$config, $root] = $this->mysqlSetup();
+        // A real account with this password: root's password is empty
+        // in CI, so a made-up 'secret' for root is denied by mysqldump.
+        $root->exec("DROP USER IF EXISTS 'cov_backup'@'127.0.0.1'");
+        $root->exec("CREATE USER 'cov_backup'@'127.0.0.1' IDENTIFIED BY 'secret'");
+        $root->exec("GRANT ALL PRIVILEGES ON siro_cov_a.* TO 'cov_backup'@'127.0.0.1'");
+        $config['username'] = 'cov_backup';
         $config['password'] = 'secret';
         $this->writeConfig($config);
         [$code, $out] = $this->runCmd(new DbBackupCommand($this->tempDir), []);

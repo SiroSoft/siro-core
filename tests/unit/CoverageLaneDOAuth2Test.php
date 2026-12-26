@@ -338,7 +338,9 @@ final class CoverageLaneDOAuth2Test extends TestCase
         $admin->exec('DROP USER IF EXISTS \'cov_lane_d\'@\'127.0.0.1\'');
         $admin->exec('CREATE DATABASE siro_cov_lane_d_oauth');
         $admin->exec(
-            'CREATE USER \'cov_lane_d\'@\'127.0.0.1\' IDENTIFIED WITH mysql_native_password BY \'cov-lane-d-test\''
+            // Default auth plugin (caching_sha2_password): MySQL 8.4
+            // disables mysql_native_password, naming it errors 1524.
+            'CREATE USER \'cov_lane_d\'@\'127.0.0.1\' IDENTIFIED BY \'cov-lane-d-test\''
         );
         $admin->exec('GRANT ALL PRIVILEGES ON siro_cov_lane_d_oauth.* TO \'cov_lane_d\'@\'127.0.0.1\'');
         try {

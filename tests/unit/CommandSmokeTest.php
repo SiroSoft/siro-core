@@ -158,7 +158,7 @@ final class CommandSmokeTest extends TestCase
             $code = $cmd->run([]);
             $this->assertSame(0, $code);
             $content = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
-            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}$/m', $content);
+            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}\r?$/m', $content);
         } finally {
             $_ENV['APP_ENV'] = 'testing';
             putenv('APP_ENV=testing');
@@ -187,7 +187,7 @@ final class CommandSmokeTest extends TestCase
             $cmd = new KeyGenerateCommand($this->basePath);
             $this->assertSame(0, $cmd->run([]));
             $content = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
-            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}$/m', $content);
+            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}\r?$/m', $content);
             $this->assertStringNotContainsString('change-this-to-a-32-char-random-string', $content);
         } finally {
             $_ENV['APP_ENV'] = 'testing';
@@ -218,7 +218,7 @@ final class CommandSmokeTest extends TestCase
             $cmd = new KeyGenerateCommand($this->basePath);
             $this->assertSame(0, $cmd->run([]));
             $content = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
-            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}$/m', $content);
+            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}\r?$/m', $content);
             $this->assertStringNotContainsString('change-this-to-a-32-char-random-string', $content);
         } finally {
             $_ENV['APP_ENV'] = 'testing';
@@ -246,7 +246,7 @@ final class CommandSmokeTest extends TestCase
             $cmd = new KeyGenerateCommand($this->basePath);
             $this->assertSame(0, $cmd->run([]));
             $content = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
-            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}$/m', $content);
+            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}\r?$/m', $content);
         } finally {
             $_ENV['APP_ENV'] = 'testing';
             putenv('APP_ENV=testing');
@@ -303,7 +303,7 @@ final class CommandSmokeTest extends TestCase
             $cmd = new KeyGenerateCommand($this->basePath);
             $this->assertSame(0, $cmd->run([]));
             $content = (string) file_get_contents($this->basePath . DIRECTORY_SEPARATOR . '.env');
-            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}$/m', $content);
+            $this->assertMatchesRegularExpression('/^JWT_SECRET=[0-9a-f]{64}\r?$/m', $content);
             $this->assertStringNotContainsString($exampleSecret, $content);
         } finally {
             $_ENV['APP_ENV'] = 'testing';

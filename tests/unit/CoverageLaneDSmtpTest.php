@@ -173,7 +173,7 @@ PHP;
             $cmd[] = $certFile;
         }
         $descriptors = [
-            0 => ['file', '/dev/null', 'r'],
+            0 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'r'],
             1 => ['file', $this->tmpDir . DIRECTORY_SEPARATOR . 'server.out', 'w'],
             2 => ['file', $this->tmpDir . DIRECTORY_SEPARATOR . 'server.err', 'w'],
         ];

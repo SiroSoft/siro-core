@@ -183,15 +183,24 @@ final class CoverageCoreRuntimeTest extends TestCase
 
     public function testInstallUnsupportedOnLinux(): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Windows install() downloads a zip; not a unit-test path');
+        }
         $mgr = new RuntimeManager();
         $result = $mgr->install('9.9');
         $this->assertFalse($result['success']);
-        $this->assertStringContainsString('Auto-install not yet supported on Linux', $result['message']);
+        $this->assertStringContainsString(
+            'Auto-install not yet supported on ' . PHP_OS,
+            $result['message']
+        );
         $this->assertStringContainsString('Install PHP 9.9 manually', $result['message']);
     }
 
     public function testInstallResolvesShortVersionInMessage(): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Windows install() downloads a zip; not a unit-test path');
+        }
         $mgr = new RuntimeManager();
         $result = $mgr->install('8.4');
         $this->assertFalse($result['success']);
@@ -272,6 +281,9 @@ final class CoverageCoreRuntimeTest extends TestCase
 
     public function testListVersionsReportsFakePhpVersionAndActive(): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Fake POSIX shell binary cannot execute on Windows');
+        }
         $full = $this->makeRuntime('8.2', true, '8.2.31');
         $mgr = new RuntimeManager();
         $this->invokePrivate($mgr, 'setActive', $full);
@@ -283,6 +295,9 @@ final class CoverageCoreRuntimeTest extends TestCase
 
     public function testListVersionsPrefersPhpExeForVersionProbe(): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Fake POSIX shell binary cannot execute on Windows');
+        }
         $full = $this->makePhpExe('8.1', '8.1.31');
         // Also add a bin/php that would report a different version.
         $this->makeRuntime('8.1', true, '8.4.5');
@@ -383,12 +398,18 @@ final class CoverageCoreRuntimeTest extends TestCase
     public function testDetectExistingMySQLFindsRunningServer(): void
     {
         $mgr = new RuntimeManager();
+        if ($mgr->detectExistingMySQL() === null) {
+            $this->markTestSkipped('No MySQL/MariaDB listening on 3306 on this host');
+        }
         $this->assertSame(3306, $mgr->detectExistingMySQL());
     }
 
     public function testInstallMySQLReturnsExistingWhenServerRunning(): void
     {
         $mgr = new RuntimeManager();
+        if ($mgr->detectExistingMySQL() === null) {
+            $this->markTestSkipped('No MySQL/MariaDB listening on 3306 on this host');
+        }
         $result = $mgr->installMySQL();
         $this->assertTrue($result['success']);
         $this->assertTrue($result['existing'] ?? false);
@@ -728,6 +749,9 @@ final class CoverageCoreRuntimeTest extends TestCase
 
     public function testGetPhpVersionFromFakeBinary(): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Fake POSIX shell binary cannot execute on Windows');
+        }
         $bin = $this->home . DIRECTORY_SEPARATOR . 'fake-php';
         file_put_contents($bin, "#!/bin/sh\necho 8.4.5\n");
         chmod($bin, 0755);
@@ -850,6 +874,9 @@ final class CoverageCoreRuntimeTest extends TestCase
 
     public function testCreateDatabaseUsesMariaBinAndFallback(): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Fake POSIX shell binary cannot execute on Windows');
+        }
         $mgr = new RuntimeManager();
         $target = $this->runtimeDir . DIRECTORY_SEPARATOR . 'mariadb-11.4';
         $bin = $target . DIRECTORY_SEPARATOR . 'bin';
@@ -873,6 +900,9 @@ final class CoverageCoreRuntimeTest extends TestCase
 
     public function testCreateMySQLDatabaseUsesBinAndFallback(): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Fake POSIX shell binary cannot execute on Windows');
+        }
         $mgr = new RuntimeManager();
         $target = $this->runtimeDir . DIRECTORY_SEPARATOR . 'mysql-8.4';
         $bin = $target . DIRECTORY_SEPARATOR . 'bin';

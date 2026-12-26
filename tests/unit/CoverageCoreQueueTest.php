@@ -447,6 +447,9 @@ final class CoverageCoreQueueTest extends TestCase
 
     public function testExecuteWithTimeoutInterruptsSlowJob(): void
     {
+        if (!extension_loaded('pcntl')) {
+            $this->markTestSkipped('pcntl not available (Windows)');
+        }
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('timed out after 1s');
         self::invokeStatic('executeWithTimeout', static function (): void {
@@ -471,6 +474,9 @@ final class CoverageCoreQueueTest extends TestCase
 
     public function testIsPcntlTimeoutAvailable(): void
     {
+        if (!extension_loaded('pcntl')) {
+            $this->markTestSkipped('pcntl not available (Windows)');
+        }
         $this->assertTrue(self::invokeStatic('isPcntlTimeoutAvailable'));
     }
 
