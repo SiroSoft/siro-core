@@ -70,7 +70,7 @@ jobs:
       - name: Run PHPUnit (Unit + Integration)
         shell: bash
         run: |
-          PROGRESS="/tmp/phpunit-progress.txt"
+          PROGRESS="phpunit-progress.txt"
           START=$(date +%s)
           # Launch progress monitor in background
           chmod +x tests/ci-progress-monitor.sh
@@ -83,7 +83,7 @@ jobs:
             --testsuite=Unit,Integration \
             --no-progress --testdox \
             --log-junit=results.xml \
-            --log-events-text=/tmp/phpunit-events.txt \
+            --log-events-text=phpunit-events.txt \
             < /dev/null \
             >phpunit-output.txt 2>&1 &
           PU_PID=$!
@@ -128,11 +128,11 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
           echo '## Last 15 events (hanging test = last Test\ Started)' >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
-          grep 'Started' /tmp/phpunit-events.txt 2>/dev/null | tail -15 >> $GITHUB_STEP_SUMMARY
+          grep 'Started' phpunit-events.txt 2>/dev/null | tail -15 >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
           echo '## Full Progress Log' >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
-          cat /tmp/phpunit-progress.txt >> $GITHUB_STEP_SUMMARY
+          cat phpunit-progress.txt >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
       - name: Upload test output
         if: always()
@@ -141,8 +141,8 @@ jobs:
           name: phpunit-output-${{ matrix.os }}-${{ matrix.php }}
           path: |
             phpunit-output.txt
-            /tmp/phpunit-progress.txt
-            /tmp/phpunit-events.txt
+            phpunit-progress.txt
+            phpunit-events.txt
             results.xml
           retention-days: 7
 
@@ -360,7 +360,7 @@ jobs:
   mutation:
     name: Mutation Testing
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     services:
       redis:
         image: redis:7

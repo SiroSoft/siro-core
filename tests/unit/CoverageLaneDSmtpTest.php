@@ -200,7 +200,20 @@ PHP;
         if ($this->serverProc !== null) {
             $status = proc_get_status($this->serverProc);
             if ($status['running']) {
-                proc_terminate($this->serverProc, SIGTERM);
+                // No SIGTERM constant here: it is pcntl-only and undefined
+                // on Windows. Default terminate, bounded wait, then kill
+                // so proc_close() can never hang the suite.
+                proc_terminate($this->serverProc);
+                $deadline = microtime(true) + 2.0;
+                while (microtime(true) < $deadline) {
+                    if (!proc_get_status($this->serverProc)['running']) {
+                        break;
+                    }
+                    usleep(20000);
+                }
+                if (proc_get_status($this->serverProc)['running']) {
+                    proc_terminate($this->serverProc, 9);
+                }
             }
             proc_close($this->serverProc);
             $this->serverProc = null;

@@ -422,6 +422,13 @@ final class CoverageCoreRuntimeTest extends TestCase
     public function testInstallMariaDBReturnsExistingWhenServerRunning(): void
     {
         $mgr = new RuntimeManager();
+        if ($mgr->detectExistingMySQL() === null) {
+            // Without an existing server installMariaDB() downloads and
+            // starts a real MariaDB (Windows) or brew/apt-installs one —
+            // not a unit-test path, and the started mysqld inherits the
+            // shell_exec pipe so the suite hangs (Windows CI, 27 Dec 2026).
+            $this->markTestSkipped('No MySQL/MariaDB listening on 3306 on this host');
+        }
         $result = $mgr->installMariaDB();
         $this->assertTrue($result['success']);
         $this->assertTrue($result['existing'] ?? false);
@@ -518,6 +525,9 @@ final class CoverageCoreRuntimeTest extends TestCase
 
     public function testStartMySQLProcessFailsWhenPortNeverOpens(): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Fake POSIX shell binary cannot execute on Windows');
+        }
         $mgr = new RuntimeManager();
         $target = $this->runtimeDir . DIRECTORY_SEPARATOR . 'mysql-8.4';
         $bin = $target . DIRECTORY_SEPARATOR . 'bin';
@@ -926,6 +936,9 @@ final class CoverageCoreRuntimeTest extends TestCase
 
     public function testStartProcessFailsAfterWaitWhenPortNeverOpens(): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Fake POSIX shell binary cannot execute on Windows');
+        }
         $mgr = new RuntimeManager();
         $target = $this->runtimeDir . DIRECTORY_SEPARATOR . 'mariadb-11.4';
         $bin = $target . DIRECTORY_SEPARATOR . 'bin';

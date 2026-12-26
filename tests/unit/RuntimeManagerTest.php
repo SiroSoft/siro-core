@@ -196,6 +196,9 @@ final class RuntimeManagerTest extends TestCase
 
     public function testInstallUnsupportedFamily(): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Windows install() downloads a zip; not a unit-test path');
+        }
         $mgr = new RuntimeManager();
         ob_start();
         $result = $mgr->install('7.4');
@@ -220,6 +223,9 @@ final class RuntimeManagerTest extends TestCase
 
     public function testInstallDownloadFail(): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Windows install() downloads a zip; not a unit-test path');
+        }
         // Version with no matching download → unsupported or download-fail message
         $mgr = new RuntimeManager();
         ob_start();
