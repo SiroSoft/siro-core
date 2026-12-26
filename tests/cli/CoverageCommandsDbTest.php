@@ -40,7 +40,7 @@ final class CoverageCommandsDbTest extends TestCase
         Env::reset();
         if ($this->mysqlDbCreated && $this->mysqlRoot !== null) {
             $this->mysqlRoot->exec('DROP DATABASE IF EXISTS `siro_cov_a`');
-            $this->mysqlRoot->exec("DROP USER IF EXISTS 'cov_backup'@'127.0.0.1'");
+            $this->mysqlRoot->exec("DROP USER IF EXISTS 'cov_backup'@'%'");
         }
         $this->mysqlRoot = null;
         $this->rrmdir($this->tempDir);
@@ -479,9 +479,9 @@ final class CoverageCommandsDbTest extends TestCase
         [$config, $root] = $this->mysqlSetup();
         // A real account with this password: root's password is empty
         // in CI, so a made-up 'secret' for root is denied by mysqldump.
-        $root->exec("DROP USER IF EXISTS 'cov_backup'@'127.0.0.1'");
-        $root->exec("CREATE USER 'cov_backup'@'127.0.0.1' IDENTIFIED BY 'secret'");
-        $root->exec("GRANT ALL PRIVILEGES ON siro_cov_a.* TO 'cov_backup'@'127.0.0.1'");
+        $root->exec("DROP USER IF EXISTS 'cov_backup'@'%'");
+        $root->exec("CREATE USER 'cov_backup'@'%' IDENTIFIED BY 'secret'");
+        $root->exec("GRANT ALL PRIVILEGES ON siro_cov_a.* TO 'cov_backup'@'%'");
         $config['username'] = 'cov_backup';
         $config['password'] = 'secret';
         $this->writeConfig($config);

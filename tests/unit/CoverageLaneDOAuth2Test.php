@@ -335,14 +335,16 @@ final class CoverageLaneDOAuth2Test extends TestCase
         }
         $admin->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
         $admin->exec('DROP DATABASE IF EXISTS siro_cov_lane_d_oauth');
-        $admin->exec('DROP USER IF EXISTS \'cov_lane_d\'@\'127.0.0.1\'');
+        $admin->exec('DROP USER IF EXISTS \'cov_lane_d\'@\'%\'');
         $admin->exec('CREATE DATABASE siro_cov_lane_d_oauth');
         $admin->exec(
+            // Host '%' not '127.0.0.1': CI service containers NAT the
+            // runner as 172.x, so a 127.0.0.1 account is denied.
             // Default auth plugin (caching_sha2_password): MySQL 8.4
             // disables mysql_native_password, naming it errors 1524.
-            'CREATE USER \'cov_lane_d\'@\'127.0.0.1\' IDENTIFIED BY \'cov-lane-d-test\''
+            'CREATE USER \'cov_lane_d\'@\'%\' IDENTIFIED BY \'cov-lane-d-test\''
         );
-        $admin->exec('GRANT ALL PRIVILEGES ON siro_cov_lane_d_oauth.* TO \'cov_lane_d\'@\'127.0.0.1\'');
+        $admin->exec('GRANT ALL PRIVILEGES ON siro_cov_lane_d_oauth.* TO \'cov_lane_d\'@\'%\'');
         try {
             Database::purgeAll();
             Database::configure([
@@ -377,7 +379,7 @@ final class CoverageLaneDOAuth2Test extends TestCase
         } finally {
             Database::purgeAll();
             $admin->exec('DROP DATABASE IF EXISTS siro_cov_lane_d_oauth');
-            $admin->exec('DROP USER IF EXISTS \'cov_lane_d\'@\'127.0.0.1\'');
+            $admin->exec('DROP USER IF EXISTS \'cov_lane_d\'@\'%\'');
             $admin = null;
             $this->setUpOAuth2();
         }
