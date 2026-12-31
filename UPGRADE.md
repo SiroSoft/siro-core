@@ -196,6 +196,10 @@ them if you relied on the old behaviour.
   for a field literally named `phone` is removed (use `regex`).
 - **Real server environment wins over `.env`.** Variables already set in
   the real environment are no longer overwritten by `.env` files.
+  Read precedence in `Env::get()` is `$_ENV` > `getenv()` > default, so a
+  stale `$_ENV` value shadows a later `putenv()` for the same key — in
+  tests and on long-running workers, set and restore both channels (see
+  the hermetic swap helper in `docs/TESTING.md`).
 - **JWT tightening.** Tokens whose `exp` is exactly `now` are now expired
   (`exp <= now`). `iss` is validated on decode only when an expected
   issuer is configured (`JWT::decode(..., ['iss' => '…'])` or
