@@ -19,6 +19,7 @@
     ],
     "homepage": "https://github.com/SiroSoft/siro-core",
     "support": {
+        "email": "founder@sirophp.com",
         "issues": "https://github.com/SiroSoft/siro-core/issues",
         "source": "https://github.com/SiroSoft/siro-core"
     },
