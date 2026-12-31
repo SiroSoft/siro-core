@@ -1271,6 +1271,30 @@ final class LoggerInstance implements LoggerInterface
             return false;
         }
         $this->logsCleaned = true;
+        return $this->cleanupDue($this->logDir . DIRECTORY_SEPARATOR . '.last-log-clean');
+    }
+
+    /**
+     * Retention cleanup scans every trace/log file, so it must not run
+     * on every request: under php -S / FPM the logger instance is fresh
+     * per request and the in-process flag alone let cleanOldTraces()
+     * glob + stat thousands of files per request (measured 2026-12-31:
+     * TRACE_ENABLED on dropped a mixed workload from ~155 to ~23 req/s
+     * with 2.3k trace files). A marker file throttles cleanup to once
+     * per interval across processes; racing workers may both clean,
+     * which is harmless (unlink of an already-gone file is ignored).
+     */
+    private function cleanupDue(string $marker): bool
+    {
+        $interval = max(0, (int) Env::get('LOG_CLEAN_INTERVAL_SECONDS', '3600'));
+        if ($interval === 0) {
+            return true;
+        }
+        $last = @filemtime($marker);
+        if ($last !== false && (time() - $last) < $interval) {
+            return false;
+        }
+        @touch($marker);
         return true;
     }
 
@@ -1300,7 +1324,7 @@ final class LoggerInstance implements LoggerInterface
             return false;
         }
         $this->tracesCleaned = true;
-        return true;
+        return $this->cleanupDue($this->traceDir . DIRECTORY_SEPARATOR . '.last-trace-clean');
     }
 
     private function cleanOldTraces(): void

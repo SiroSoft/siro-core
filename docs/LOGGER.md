@@ -31,6 +31,28 @@ Logger::boot('/var/www/myapp/public'); // custom base path
 | `LOG_LEVEL`                 | `debug` | Set to `error` to suppress debug logs entirely |
 | `LOG_RETENTION_DAYS`        | `30`    | Days to keep daily log files before cleanup     |
 | `TRACE_ENABLED`             | `false` | Persist redacted request traces in production without debug responses |
+| `LOG_CLEAN_INTERVAL_SECONDS` | `3600` | Minimum seconds between retention-cleanup sweeps across processes (`0` = clean on every write) |
+
+### Trace overhead (measured 2026-12-31)
+
+Production mode (`APP_ENV=production`, `APP_DEBUG=false`), skeleton app on
+core main, `php -S` with 4 workers + OPcache, PHP 8.4.29, mixed workload
+50% `GET /` + 50% `GET /api/dashboard/stats` (auth + DB), 600 requests per
+round at concurrency 10, alternating on/off rounds. The bench host was
+loaded (load average 8–11), so treat absolutes as same-session comparisons,
+not production capacity:
+
+| `TRACE_ENABLED` | median req/s | median p95 | RSS (master + 4 workers) |
+|-----------------|-------------:|-----------:|-------------------------:|
+| `false`         | 189.6        | 99.6 ms    | 128.6 MiB                |
+| `true`          | 149.1        | 120.1 ms   | 130.4 MiB                |
+
+That is roughly a **21% throughput cost** for full-fidelity tracing of every
+request (there is no sampling switch yet), with ~+2 MiB RSS. Before the
+cleanup-throttle fix in the same change, the same workload collapsed to
+~23 req/s once a few thousand trace files existed, because retention
+cleanup scanned the whole trace tree on every request; cleanup now runs at
+most once per `LOG_CLEAN_INTERVAL_SECONDS`.
 | `LOG_MAX_SIZE_MB`           | `1024`  | Total log size limit (MB); oldest files auto-deleted |
 | `DB_SLOW_QUERY_THRESHOLD`   | `100`   | Query duration in ms above which it is flagged  |
 
