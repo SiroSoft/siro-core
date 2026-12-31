@@ -23,7 +23,7 @@ vulnerability.
 
 1. **Preferred:** GitHub private vulnerability reporting on this repository
    (Security tab → "Report a vulnerability"). It is enabled.
-2. **Email:** info@sirophp.com with subject `[security] <short summary>`.
+2. **Email:** founder@sirophp.com with subject `[security] <short summary>`.
 
 Include: affected version, a minimal reproduction (route/code/config),
 the impact you observed, and any suggested fix. Please do not exploit the
