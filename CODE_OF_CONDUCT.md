@@ -63,7 +63,7 @@ representative at an online or offline event.
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement at:
 
-**Email:** info@sirophp.com
+**Email:** founder@sirophp.com
 
 All complaints will be reviewed and investigated promptly and fairly.
 
@@ -139,8 +139,8 @@ https://www.contributor-covenant.org/translations.
 
 ## Contact Information
 
-**Code of Conduct Reports:** info@sirophp.com  
-**General Questions:** info@sirophp.com  
+**Code of Conduct Reports:** founder@sirophp.com  
+**General Questions:** founder@sirophp.com  
 **GitHub:** https://github.com/SiroSoft/siro-core
 
 All reports are handled confidentially and with care.
