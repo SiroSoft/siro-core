@@ -425,7 +425,9 @@ final class CoverageCoreRequestTest extends TestCase
             'REMOTE_ADDR' => '10.0.0.2',
             'HTTP_X_FORWARDED_FOR' => 'bad-ip, 5.6.7.8, 9.9.9.9',
         ]);
-        $this->assertSame('5.6.7.8', Request::fromGlobals()->ip());
+        // Rightmost untrusted entry wins: the leftmost entries are
+        // client-suppliable and must not become the client IP.
+        $this->assertSame('9.9.9.9', Request::fromGlobals()->ip());
 
         self::setGlobals('GET', '/', [], [], [], [
             'REMOTE_ADDR' => '10.0.0.1',
