@@ -18,6 +18,7 @@ use RuntimeException;
 use Siro\Core\Queue;
 use Throwable;
 use Siro\Core\Debug\TraceData;
+use Siro\Core\Debug\TraceSampler;
 
 final class App
 {
@@ -27,6 +28,9 @@ final class App
     public readonly Router $router;
     private bool $debug;
     private bool $traceEnabled;
+    private float $traceSampleRate = 1.0;
+    private bool $traceActive = false;
+    private bool $queryCaptureExplicitOn = false;
     private bool $showDebugTrace;
     private float $startedAt;
     private bool $booted = false;
@@ -69,6 +73,9 @@ final class App
         $appEnv = strtolower((string) Env::get('APP_ENV', 'production'));
         $this->debug = $debug && $appEnv !== 'production';
         $this->traceEnabled = $this->debug || Env::bool('TRACE_ENABLED', false);
+        // Sampling applies to production TRACE_ENABLED only; local debug
+        // always traces at full fidelity. Default 1.0 = previous behaviour.
+        $this->traceSampleRate = $this->debug ? 1.0 : TraceSampler::rateFromEnv();
         $this->showDebugTrace = $this->debug;
 
         Logger::boot($this->basePath);
@@ -110,7 +117,8 @@ final class App
         // earlier was silently overwritten and traces never contained
         // queries (UAT 2026-12-13). TRACE_ENABLED in production captures
         // queries too — a prod trace without SQL cannot diagnose N+1.
-        if ($this->traceEnabled) {
+        $this->queryCaptureExplicitOn = ($dbConfig['capture_queries'] ?? false) === true;
+        if ($this->traceEnabled && $this->traceSampleRate > 0.0) {
             Database::enableQueryCapture(true);
         }
 
@@ -315,6 +323,13 @@ final class App
     public function run(): void
     {
         Response::enableDebug($this->debug);
+        // Per-request sampling decision (boot is once per worker under
+        // FrankenPHP/RoadRunner, so this cannot live in boot()).
+        $this->traceActive = $this->traceEnabled
+            && TraceSampler::shouldSample($this->traceSampleRate);
+        if ($this->traceEnabled && !$this->queryCaptureExplicitOn) {
+            Database::enableQueryCapture($this->traceActive);
+        }
         Cache::resetRequestState();
         $requestStartedAt = microtime(true);
         $method = 'GET';
@@ -348,7 +363,7 @@ final class App
         Request::resetCache();
         Http::clearCapturedCalls();
         Http::setCaptureEnabled(true);
-        if ($this->traceEnabled) {
+        if ($this->traceActive) {
             $allHeaders = function_exists('getallheaders') ? getallheaders() : [];
             /** @var array<string, string> $allHeaders */
             TraceData::setRequestHeaders($allHeaders);
@@ -362,7 +377,7 @@ final class App
             // Capture request body for debug AFTER Request::fromGlobals().
             // The body stream is read-once, so it must only be consumed
             // through Request::rawBody(), never file_get_contents() directly.
-            if ($this->traceEnabled) {
+            if ($this->traceActive) {
                 TraceData::setRequestBody(Request::rawBody());
             }
 
@@ -387,7 +402,7 @@ final class App
             $response = $this->router->dispatch($request);
             $status = $response->statusCode();
             $this->attachDebugMeta();
-            if ($this->traceEnabled) {
+            if ($this->traceActive) {
                 TraceData::setResponseBody((string) json_encode($response
                     ->payload(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
             }
@@ -403,7 +418,7 @@ final class App
                 ? Response::fromException($e, $request)
                 : $e->toResponse();
             $status = $errorResponse->statusCode();
-            if ($this->traceEnabled) {
+            if ($this->traceActive) {
                 TraceData::setResponseBody((string) json_encode($errorResponse
                     ->payload(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
                 TraceData::setException($e::class, $e->getMessage());
@@ -415,7 +430,7 @@ final class App
                 ? Response::fromException($e, $request)
                 : $e->toResponse();
             $status = $errorResponse->statusCode();
-            if ($this->traceEnabled) {
+            if ($this->traceActive) {
                 TraceData::setResponseBody((string) json_encode($errorResponse
                     ->payload(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
                 TraceData::setException($e::class, $e->getMessage());
@@ -427,7 +442,7 @@ final class App
                 ? Response::fromException($e, $request)
                 : $e->toResponse();
             $status = $errorResponse->statusCode();
-            if ($this->traceEnabled) {
+            if ($this->traceActive) {
                 TraceData::setResponseBody((string) json_encode($errorResponse
                     ->payload(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
                 TraceData::setException($e::class, $e->getMessage());
@@ -439,7 +454,7 @@ final class App
             $errorResponse = ($request !== null && Response::wantsProblemDetails($request))
                 ? Response::fromException($e, $request)
                 : Response::error($e->getMessage(), 404);
-            if ($this->traceEnabled) {
+            if ($this->traceActive) {
                 TraceData::setResponseBody((string) json_encode($errorResponse
                     ->payload(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
                 TraceData::setException($e::class, $e->getMessage());
@@ -466,7 +481,7 @@ final class App
                 $errorResponse = Response::error('Internal Server Error', 500, $errors);
             }
             $status = $errorResponse->statusCode();
-            if ($this->traceEnabled) {
+            if ($this->traceActive) {
                 TraceData::setResponseBody((string) json_encode($errorResponse
                     ->payload(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
                 TraceData::setException($e::class, $e->getMessage());
@@ -483,8 +498,10 @@ final class App
                 Logger::slowRequest($method, $path, $status, $timeMs);
             }
 
-            // Write trace file for why/replay commands
-            if ($this->traceEnabled) {
+            // Write trace file for why/replay commands. Sampled-out
+            // requests still write a basic trace on 5xx so errors are
+            // never invisible just because sampling skipped the request.
+            if ($this->traceActive || ($this->traceEnabled && $status >= 500)) {
                 $host = isset($_SERVER['HTTP_HOST']) && is_string($_SERVER['HTTP_HOST']) ? $_SERVER['HTTP_HOST'] :
                     'localhost:8080';
                 $traceData = [

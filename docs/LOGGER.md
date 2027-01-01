@@ -31,6 +31,7 @@ Logger::boot('/var/www/myapp/public'); // custom base path
 | `LOG_LEVEL`                 | `debug` | Set to `error` to suppress debug logs entirely |
 | `LOG_RETENTION_DAYS`        | `30`    | Days to keep daily log files before cleanup     |
 | `TRACE_ENABLED`             | `false` | Persist redacted request traces in production without debug responses |
+| `TRACE_SAMPLE_RATE`         | `1.0`   | Fraction of production traces to persist (`0.1` = ~10%, `0` = none except basic 5xx traces; local debug always traces fully) |
 | `LOG_CLEAN_INTERVAL_SECONDS` | `3600` | Minimum seconds between retention-cleanup sweeps across processes (`0` = clean on every write) |
 
 ### Trace overhead (measured 2026-12-31)
@@ -48,7 +49,10 @@ not production capacity:
 | `true`          | 149.1        | 120.1 ms   | 130.4 MiB                |
 
 That is roughly a **21% throughput cost** for full-fidelity tracing of every
-request (there is no sampling switch yet), with ~+2 MiB RSS. Before the
+request, with ~+2 MiB RSS. Set `TRACE_SAMPLE_RATE=0.1` (for example) to
+persist only ~10% of production traces and cut most of that cost;
+sampled-out requests skip body/query capture, and 5xx responses still
+write a basic trace so errors stay visible. Before the
 cleanup-throttle fix in the same change, the same workload collapsed to
 ~23 req/s once a few thousand trace files existed, because retention
 cleanup scanned the whole trace tree on every request; cleanup now runs at
