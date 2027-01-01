@@ -55,6 +55,25 @@ Plain column names, `*`, `table.*`, and numeric literals still work unchanged.
 
 ---
 
+## v1.6.7 → v1.6.8 (2027-01-01)
+
+No breaking changes and no stable public API signature changes.
+
+- **Trusted proxies:** `APP_TRUSTED_PROXIES` CIDR entries (IPv4 + IPv6) are
+  now honoured instead of silently dropped, and `X-Forwarded-For` is
+  resolved from the rightmost untrusted entry. Keep the trusted list as
+  narrow as your real proxy hop — do not trust whole private ranges unless
+  every host in them is a proxy you control.
+- **Tracing cost:** retention cleanup is throttled across processes to once
+  per `LOG_CLEAN_INTERVAL_SECONDS` (default `3600`; `0` restores per-write
+  cleanup), and the new `TRACE_SAMPLE_RATE` (default `1.0`, clamped to
+  `[0, 1]`) samples production tracing per request. Defaults preserve the
+  previous full-fidelity behaviour apart from the cleanup throttle.
+- **Contact email:** public contact / `support.email` is now
+  `founder@sirophp.com`.
+
+---
+
 ## Unreleased (v1.6.x patch)
 
 Behaviour fixes and small additive features only — no stable public API
