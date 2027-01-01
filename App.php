@@ -1,9 +1,11 @@
 <?php
 
 /**
- * Siro Framework — The Fastest, Lightest, Most Secure PHP Framework
+ * Siro Framework — a zero-dependency PHP API framework.
  *
- * Zero dependencies, sub-millisecond boot, OWASP-top-10 mitigated by default.
+ * Security defaults are documented in SECURITY.md; performance
+ * numbers are measured and dated in BENCHMARK.md (no absolute
+ * fastest/most-secure claim).
  *
  * @package Siro\Core
  */
