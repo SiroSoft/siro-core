@@ -681,16 +681,24 @@ final class Request
         $remoteIp = (is_string($remoteAddr) && self::isValidIp($remoteAddr)) ? $remoteAddr : '0.0.0.0';
 
         $trustedProxies = self::trustedProxies();
-        $isFromTrustedProxy = $remoteIp !== '0.0.0.0' && in_array($remoteIp, $trustedProxies, true);
-        if (!$isFromTrustedProxy) {
+        if ($remoteIp === '0.0.0.0' || !self::isTrustedProxy($remoteIp, $trustedProxies)) {
             return $remoteIp;
         }
 
         $forwardedFor = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
         if (is_string($forwardedFor) && $forwardedFor !== '') {
-            foreach (explode(',', $forwardedFor) as $candidate) {
-                $ip = trim($candidate);
-                if (self::isValidIp($ip)) {
+            // Walk the chain from the right: each trusted proxy appends
+            // the address it saw, so the first untrusted address from
+            // the right is the client. Taking the leftmost entry would
+            // let a client spoof its IP by sending its own
+            // X-Forwarded-For header through the proxy.
+            $chain = array_map('trim', explode(',', $forwardedFor));
+            for ($i = count($chain) - 1; $i >= 0; $i--) {
+                $ip = $chain[$i];
+                if (!self::isValidIp($ip)) {
+                    continue;
+                }
+                if (!self::isTrustedProxy($ip, $trustedProxies)) {
                     return $ip;
                 }
             }
@@ -704,7 +712,14 @@ final class Request
         return $remoteIp;
     }
 
-    /** @return array<int, string> */
+    /**
+     * Trusted proxy entries are exact IPs or CIDR ranges
+     * (e.g. "127.0.0.1,::1,172.16.0.0/12"). CIDR entries used to be
+     * silently dropped by an isValidIp() check, so the documented
+     * skeleton default only ever trusted 127.0.0.1.
+     *
+     * @return array<int, string>
+     */
     private static function trustedProxies(): array
     {
         $raw = Env::get('APP_TRUSTED_PROXIES', '') ?? '';
@@ -712,12 +727,66 @@ final class Request
 
         $trusted = [];
         foreach ($items as $item) {
-            if ($item !== '' && self::isValidIp($item)) {
+            if ($item !== '' && self::isValidProxyEntry($item)) {
                 $trusted[] = $item;
             }
         }
 
         return $trusted;
+    }
+
+    private static function isValidProxyEntry(string $entry): bool
+    {
+        if (self::isValidIp($entry)) {
+            return true;
+        }
+        if (!str_contains($entry, '/')) {
+            return false;
+        }
+        [$network, $prefix] = explode('/', $entry, 2);
+        if (!self::isValidIp($network) || !ctype_digit($prefix)) {
+            return false;
+        }
+        $maxPrefix = str_contains($network, ':') ? 128 : 32;
+
+        return (int) $prefix <= $maxPrefix;
+    }
+
+    /** @param array<int, string> $trustedProxies */
+    private static function isTrustedProxy(string $ip, array $trustedProxies): bool
+    {
+        foreach ($trustedProxies as $entry) {
+            if ($entry === $ip) {
+                return true;
+            }
+            if (str_contains($entry, '/') && self::ipInCidr($ip, $entry)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function ipInCidr(string $ip, string $cidr): bool
+    {
+        [$network, $prefix] = explode('/', $cidr, 2);
+        $ipBin = inet_pton($ip);
+        $networkBin = inet_pton($network);
+        if ($ipBin === false || $networkBin === false || strlen($ipBin) !== strlen($networkBin)) {
+            return false;
+        }
+        $prefixLen = (int) $prefix;
+        $fullBytes = intdiv($prefixLen, 8);
+        $remainingBits = $prefixLen % 8;
+        if ($fullBytes > 0 && substr($ipBin, 0, $fullBytes) !== substr($networkBin, 0, $fullBytes)) {
+            return false;
+        }
+        if ($remainingBits === 0) {
+            return true;
+        }
+        $mask = (0xFF << (8 - $remainingBits)) & 0xFF;
+
+        return (ord($ipBin[$fullBytes]) & $mask) === (ord($networkBin[$fullBytes]) & $mask);
     }
 
     private static function isValidIp(string $ip): bool
