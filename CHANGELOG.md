@@ -8,6 +8,7 @@
 - **F2 (make:auth template):** generated logout/password-reset only bumped `token_version`; outstanding refresh tokens could still rotate into a fresh pair. Template logout and password reset now revoke all refresh tokens, and `verifyAndRotate` refuses refresh tokens minted at an older `token_version` (`MakeAuthTemplateRevocationTest`).
 
 ### Added
+- **`TRACE_SAMPLE_RATE` sampling switch:** production `TRACE_ENABLED` previously traced every request at full fidelity (~21% throughput cost, measured 2026-12-31). `TRACE_SAMPLE_RATE` (default `1.0`, clamped to `[0, 1]`, non-numeric falls back to `1.0`) now samples per request — sampled-out requests skip body/query capture, 5xx responses still write a basic trace, and local debug always traces fully. Pinned by `TraceSamplerTest`; see `docs/LOGGER.md`.
 - Reproducible lightweight + small-hosting benchmarks: `scripts/bench-light.php` (`composer bench:light`, fresh `--no-dev` installs of SiroPHP/Laravel/Slim/Symfony/API Platform/Yii measuring direct deps, total packages, vendor size, Packagist dist size, probe RSS) and `scripts/bench-small-host.php` (`composer bench:small-host`, 1-CPU-pinned mixed workload 60% CRUD / 30% auth-me / 10% bcrypt login with peak-RSS sampling). First recorded run 10 Dec 2026 with raw logs in `docs/bench-logs/`; results and caveats in `BENCHMARK.md`, tuning guide in `docs/SMALL-HOSTING.md`. No ranking claimed: API Platform/Yii small-host throughput not measured yet and the bench host was loaded.
 
 ### Added
