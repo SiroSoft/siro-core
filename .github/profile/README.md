@@ -1,6 +1,6 @@
 # ⚡ Siro Framework
 
-**The Fastest PHP Micro-Framework** — 4MB RAM, built-in JWT auth, API keys, rate limiting, CRUD generator, and **0 PHPStan errors**.
+**A zero-dependency PHP API framework** — built-in JWT auth, API keys, rate limiting, CRUD generator, PHPStan level max in CI. Measured benchmark numbers (with dates and caveats) live in BENCHMARK.md.
 
 ```bash
 composer create-project sirosoft/api my-api
@@ -16,7 +16,7 @@ php siro serve
 
 | Feature | Siro | Laravel | Slim |
 |---------|:----:|:-------:|:----:|
-| ⚡ Performance | **328K req/s** | ~50K req/s | ~100K req/s |
+| ⚡ Performance | See BENCHMARK.md (measured, dated) | — | — |
 | 💾 Memory | **4MB** | 12MB | 2MB |
 | 📦 Dependencies | **3** | 50+ | 2 |
 | 🔐 JWT Auth | **Built-in** | 3rd party | 3rd party |
@@ -24,8 +24,8 @@ php siro serve
 | 🛡️ Rate Limiting | **Built-in** | ✅ | ❌ |
 | 🔄 Idempotency | **Built-in** | ❌ | ❌ |
 | 🏗️ CRUD Generator | **✅** | ❌ | ❌ |
-| 🧪 Tests | **1,294** | ~5,000 | ~500 |
-| 🎯 PHPStan | **0 errors** | varies | varies |
+| 🧪 Tests | PHPUnit + security/attack suites in CI | — | — |
+| 🎯 PHPStan | **level max, CI-gated** | varies | varies |
 
 ## Repositories
 
@@ -43,5 +43,5 @@ php siro serve
 ## Stats
 
 ![CI](https://github.com/SiroSoft/siro-core/actions/workflows/test.yml/badge.svg)
-![PHPStan](https://img.shields.io/badge/phpstan-level%207-0%20errors-brightgreen)
+![PHPStan](https://img.shields.io/badge/phpstan-level%20max-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-blue)
