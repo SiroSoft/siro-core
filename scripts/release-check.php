@@ -127,6 +127,29 @@ $versionGate = function (): bool {
             return false;
         }
     }
+    // Tag gate (#99): on a release build the git tag must equal VERSION.
+    // The surfaces above can all agree with each other and still lag the
+    // tag (v1.3.1 shipped reporting 1.3.0), so compare against the tag
+    // itself: GITHUB_REF_NAME in CI, else a vX.Y.Z tag pointing at HEAD.
+    $tag = getenv('GITHUB_REF_NAME');
+    if (!is_string($tag) || !preg_match('/^v\d+\.\d+\.\d+$/', $tag)) {
+        $tag = '';
+        if (function_exists('shell_exec')) {
+            $pointing = trim((string) shell_exec(
+                'git -C ' . escapeshellarg($root) . ' tag --points-at HEAD 2>/dev/null'
+            ));
+            foreach (explode("\n", $pointing) as $candidate) {
+                if (preg_match('/^v\d+\.\d+\.\d+$/', trim($candidate))) {
+                    $tag = trim($candidate);
+                    break;
+                }
+            }
+        }
+    }
+    if ($tag !== '' && ltrim($tag, 'v') !== $version) {
+        fwrite(STDERR, "[FAIL] Version gate: git tag '{$tag}' != Console::VERSION '{$version}'\n");
+        return false;
+    }
     fwrite(STDOUT, "[OK] Version gate ({$version})\n");
     return true;
 };

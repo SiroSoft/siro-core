@@ -19,6 +19,24 @@ jobs:
           php-version: '8.4'
           tools: composer:v2
 
+      - name: Verify tag matches Console::VERSION
+        run: |
+          php <<'PHP'
+          <?php
+          $console = (string) file_get_contents('Console.php');
+          if (!preg_match("/const VERSION = '([^']+)'/", $console, $m)) {
+              fwrite(STDERR, "Cannot parse Console::VERSION\n");
+              exit(1);
+          }
+          $tag = (string) getenv('GITHUB_REF_NAME');
+          if ('v' . $m[1] !== $tag) {
+              fwrite(STDERR, "Tag {$tag} != Console::VERSION {$m[1]}"
+                  . " - bump VERSION/CHANGELOG/env before tagging.\n");
+              exit(1);
+          }
+          echo "Tag {$tag} matches Console::VERSION\n";
+          PHP
+
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
 

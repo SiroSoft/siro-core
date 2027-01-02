@@ -86,6 +86,34 @@ final class VersionDriftTest extends TestCase
         $this->assertSame($this->consoleVersion(), ltrim($versionTags[0], 'v'), 'git tag != Console::VERSION');
     }
 
+    public function testReleaseTagGateIsWired(): void
+    {
+        // #99: internal surfaces agreeing is not enough — the release
+        // workflow and release-check must compare the git tag itself
+        // against Console::VERSION, or a stale VERSION ships again.
+        $workflow = (string) file_get_contents(
+            $this->root . '/.github/workflows/release.yml'
+        );
+        $this->assertStringContainsString(
+            'Verify tag matches Console::VERSION',
+            $workflow,
+            'release.yml lost the tag-vs-VERSION step'
+        );
+        $releaseCheck = (string) file_get_contents(
+            $this->root . '/scripts/release-check.php'
+        );
+        $this->assertStringContainsString(
+            'GITHUB_REF_NAME',
+            $releaseCheck,
+            'release-check.php lost the tag gate'
+        );
+        $this->assertStringContainsString(
+            'git tag',
+            $releaseCheck,
+            'release-check.php lost the tag gate failure message'
+        );
+    }
+
     private function consoleVersion(): string
     {
         $content = (string) file_get_contents($this->root . '/Console.php');
